@@ -1,6 +1,7 @@
 <?php
 
 use OpenVRE\K8sSession;
+use OpenVRE\Launcher;
 use OpenVRE\LoggerFactory;
 use OpenVRE\NotFoundException;
 use OpenVRE\ProcessK8s;
@@ -20,13 +21,13 @@ function getJobProcessLogger()
 }
 
 
-function execJob($workDir, $shFile, $queue, $cpus = 1, $mem = 0, $logFile = "job_output.log", $errFile = "job_error.log", $jobManager = "docker_SGE", $toolId = "", $jobOptions = array())
+function execJob($workDir, $shFile, $queue, $jobManager, $cpus = 1, $mem = 0, $jobOptions = array())
 {
     getJobProcessLogger()->info("Start job submission via SGE");
 
-    if (is_null($_SESSION['User']['id'])) {
+    if (is_null($_SESSION['internalUserId'])) {
         getJobProcessLogger()->error("User ID not found in session.");
-        LoggerFactory::getPersistentLogger()->error("User ID {userId} not found in session.", array('userId' => $_SESSION['User']['id']));
+        LoggerFactory::getPersistentLogger()->error("User ID {userId} not found in session.", array('userId' => $_SESSION['internalUserId']));
         throw new NotFoundException("User ID not found in session.");
     }
 
@@ -48,17 +49,19 @@ function execJob($workDir, $shFile, $queue, $cpus = 1, $mem = 0, $logFile = "job
         throw new NotFoundException("Queue not provided.");
     }
 
-    $jobname = $_SESSION['User']['id'] . "#" . basename($shFile);
+    $jobname = $_SESSION['internalUserId'] . "#" . basename($shFile);
 
     switch ($jobManager) {
         case "docker_SGE":
-            getJobProcessLogger()->info("Submitting job via docker_SGE. Parameters: shFile=$shFile, workDir=$workDir, queue=$queue, jobname=$jobname, cpus=$cpus, mem=$mem, logFile=$logFile, errFile=$errFile");
-            $process = new ProcessSGE($shFile, $workDir, $queue, $jobname, $cpus, $mem, $logFile, $errFile);
+            getJobProcessLogger()->debug("Submitting job via docker_SGE. Parameters: shFile=$shFile, workDir=$workDir, queue=$queue, jobname=$jobname, cpus=$cpus, mem=$mem");
+            $process = new ProcessSGE($shFile, $workDir, $queue, $jobname, $cpus, $mem);
             break;
         case "Slurm_Singularity":
             $remote_system = $_REQUEST['sites']['site_list'][0];
-            getJobProcessLogger()->info("Submitting job via Slurm_Singularity to $remote_system. Parameters: shFile=$shFile, workDir=$workDir, logFile=$logFile, errFile=$errFile");
-            $process = new ProcessSlurm($shFile, $workDir, $logFile, $errFile, $remote_system);
+            $user = getUserById($_SESSION['userId']);
+            $userSecretsId = $user->getSecretsId();
+            getJobProcessLogger()->debug("Submitting job via Slurm_Singularity to $remote_system. Parameters: shFile=$shFile, workDir=$workDir");
+            $process = new ProcessSlurm($shFile, $workDir, $userSecretsId, $remote_system);
             break;
         case "kubernetes_native":
             $schedUrl = getenv("OPENVRE_K8S_SCHEDULER_URL") ?: "";
@@ -77,7 +80,7 @@ function execJob($workDir, $shFile, $queue, $cpus = 1, $mem = 0, $logFile = "job
             $process = new ProcessK8s($shFile,$workDir,$jobname,(int)$cpus,(int)$mem,is_array($jobOptions) ? $jobOptions : []);
             break;
         default:
-            $process = new ProcessSGE($shFile, $workDir, $queue, $jobname, $cpus, $mem, $logFile, $errFile);
+            $process = new ProcessSGE($shFile, $workDir, $queue, $jobname, $cpus, $mem);
             break;
     }
 
@@ -99,22 +102,22 @@ function execJob($workDir, $shFile, $queue, $cpus = 1, $mem = 0, $logFile = "job
  * the others it is read from the saved job. Numeric pids without a saved
  * launcher are SGE jobs, as before.
  */
-function jobLauncher($pid, $launcherType = null, $login = null)
+function jobLauncher($pid, $launcherType = null, $login = null): ?string
 {
+    if ($launcherType instanceof Launcher) {
+        return $launcherType->value;
+    }
     if (!empty($launcherType)) {
         return $launcherType;
     }
     $pid = (string)$pid;
-    $job = $_SESSION['User']['lastjobs'][$pid] ?? null;
-    $login = $login ?: ($_SESSION['User']['_id'] ?? null);
-    if (empty($job['launcher']) && $login) {
-        $job = getUserJobPid($login, $pid)[$pid] ?? null;
-    }
+    $login = $login ?: ($_SESSION['userId'] ?? null);
+    $job = $login ? (getUserJobPid($login, $pid)[$pid] ?? null) : null;
     if (!empty($job['launcher'])) {
         return $job['launcher'];
     }
     if (is_numeric($pid)) {
-        return "SGE";
+        return Launcher::SGE->value;
     }
     return null;
 }
@@ -129,14 +132,15 @@ function getRunningJobInfo($pid, $launcherType = null)
 
     $launcherType = jobLauncher($pid, $launcherType);
     switch ($launcherType) {
-        case "SGE":
-        case "docker_SGE":
+        case Launcher::SGE->value:
+        case Launcher::docker_SGE->value:
+        case Launcher::docker_SGE_EGA->value:
             return (new ProcessSGE())->getRunningJobInfo($pid);
-        case "kubernetes_batch":
+        case Launcher::kubernetes_batch->value:
             return (new ProcessK8s())->getRunningJobInfo($pid);
-        case "kubernetes_interactive":
+        case Launcher::kubernetes_interactive->value:
             return (new K8sSession())->getRunningJobInfo($pid);
-        case "Slurm_Singularity":
+        case Launcher::slurm->value:
             return (new ProcessSlurm())->getRunningJobInfo($pid);
     }
     getJobProcessLogger()->error("Cannot monitor job '$pid' of type '$launcherType'. Launcher not implemented.");
@@ -147,7 +151,7 @@ function getRunningJobInfo($pid, $launcherType = null)
 function getPidFromOutfile($outfile)
 {
     $pid = 0;
-    $SGE_updated = getUserJobs($_SESSION['userId']);
+    $SGE_updated = getUserJobs($_SESSION['internalUserId']);
     foreach ($SGE_updated as $data) {
         $outs = is_array($data['out']) ? $data['out'] : array($data['out']);
         if (in_array($outfile, $outs)) {
@@ -167,7 +171,7 @@ function delJobFromOutfiles($outfiles)
     if (count($outfiles) == 0)
         return 1;
 
-    $SGE_updated = getUserJobs($_SESSION['userId']);
+    $SGE_updated = getUserJobs($_SESSION['internalUserId']);
 
     foreach ($outfiles as $outfile) {
         $pid = getPidFromOutfile($outfile);
@@ -205,7 +209,7 @@ function delJobFromOutfiles($outfiles)
                 }
 
                 foreach ($files as $fn) {
-                    $rfn = $GLOBALS['dataDir'] . "/$fn";
+                    $rfn = $GLOBALS['userDataDir'] . "/$fn";
                     $ofn = $GLOBALS['filesCol']->findOne(array('_id' => $fn));
                     if (!empty($ofn)) {
                         try {
@@ -219,9 +223,6 @@ function delJobFromOutfiles($outfiles)
                         $_SESSION['errorData']['SGE'][] = "Cannot unlink $rfn" . error_get_last()["message"];
                     }
                 }
-                //update pending jobs
-                //unset($SGE_updated[$pid]);
-                //delUserJob($_SESSION['userId'],$pid);
             }
         } else {
             $_SESSION['errorData']['SGE'][] = "Cannot find job information for '" . basename($outfile) . "'.  &nbsp;<a href=\"workspace/workspace.php\">[ OK ]</a>";
@@ -237,11 +238,9 @@ function delJob($pid, $launcherType = null, $login = null)
         throw new NotFoundException("Job ID not provided.");
     }
     $launcherType = jobLauncher($pid, $launcherType, $login);
-    if (!$login) {
-        $login = $_SESSION['User']['_id'];
-    }
+    $login = $login ?: $_SESSION['userId'];
 
-    if ($launcherType === "kubernetes_interactive") {
+    if ($launcherType === Launcher::kubernetes_interactive->value) {
         list($ok, $msg) = (new K8sSession())->stop($pid);
         if (!$ok) {
             getJobProcessLogger()->error("delJob kubernetes_interactive pid=$pid failed: $msg");
@@ -249,21 +248,20 @@ function delJob($pid, $launcherType = null, $login = null)
         }
         $_SESSION['errorData']['Info'][] = "Interactive session stopped.";
         delUserJob($login, $pid);
-        unset($_SESSION['User']['lastjobs'][$pid]);
         return true;
     }
 
     // cancel job
-    if ($launcherType == "SGE" || $launcherType == "docker_SGE") {
+    if ($launcherType == Launcher::SGE->value || $launcherType == Launcher::docker_SGE->value) {
         list($stopped, $msg) = (new ProcessSGE())->stop($pid);
-    } elseif ($launcherType == "kubernetes_batch") {
+    } elseif ($launcherType == Launcher::kubernetes_batch->value) {
         list($stopped, $msg) = (new ProcessK8s())->stop($pid);
     } else {
         getJobProcessLogger()->error("Cannot delete job of type '$launcherType' [id = $pid]. Launcher not implemented.");
         throw new UnexpectedValueException("Cannot delete job of type '$launcherType' [id = $pid]. Launcher not implemented.");
     }
 
-    $jobUser = $_SESSION['User']['lastjobs'][$pid] ?? null;
+    $jobUser = getUserById($login)?->getLastJobs()[$pid] ?? null;
     if ($jobUser && ($jobUser['job_type'] ?? '') === "interactive") {
         return false;
     }
@@ -282,4 +280,26 @@ function delJob($pid, $launcherType = null, $login = null)
         sleep(15);
     }
     return true;
+}
+
+
+// Queue stdout/stderr files of a job. SGE and Slurm write them as job_output.log / job_error.log in the execution dir
+function getJobStdoutFile(array $job): ?string
+{
+    return getJobQueueLogFile($job, 'stdout_file', "job_output.log");
+}
+
+function getJobStderrFile(array $job): ?string
+{
+    return getJobQueueLogFile($job, 'stderr_file', "job_error.log");
+}
+
+function getJobQueueLogFile(array $job, string $key, string $defaultName): ?string
+{
+    if (!empty($job[$key])) {
+        return $job[$key];
+    }
+    $executionDir = $job['executionDirectories']['executionDir'] ?? null;
+
+    return $executionDir ? rtrim($executionDir, '/') . "/" . $defaultName : null;
 }

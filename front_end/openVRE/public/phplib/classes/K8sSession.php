@@ -155,6 +155,6 @@ class K8sSession
     /** The Guacamole user name: the same claim Guacamole's OpenID login uses. */
     private static function guacamoleUsername(): string
     {
-        return (string)(($_SESSION['tokenInfo']['preferred_username'] ?? "") ?: ($_SESSION['User']['id'] ?? ""));
+        return (string)(($_SESSION['tokenInfo']['preferred_username'] ?? "") ?: ($_SESSION['internalUserId'] ?? ""));
     }
 }

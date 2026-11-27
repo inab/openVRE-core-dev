@@ -10,7 +10,6 @@ RUN apt-get install -y curl ca-certificates \
 RUN apt-get install -y autoconf pkg-config libssl-dev libapache2-mod-auth-openidc lua5.4 lua-socket
 RUN a2enmod proxy proxy_http ssl auth_openidc lua
 RUN docker-php-ext-install bcmath
-RUN echo "extension=mongodb.so" >> /usr/local/etc/php/conf.d/mongodb.ini
 RUN apt install -y docker.io
 RUN apt-get install -y \
         git libfreetype6-dev \
@@ -47,7 +46,7 @@ WORKDIR /var/www/html/openVRE
 RUN npm ci
 RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 RUN composer self-update
-RUN composer update --ignore-platform-req=ext-mongodb --ignore-platform-req=ext-mongodb
+RUN composer update
 RUN mkdir logs
 RUN touch logs/application.log
 RUN chmod -R 777 logs/application.log
