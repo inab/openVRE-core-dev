@@ -749,7 +749,8 @@ function formatData($data)
 	if (canDownload()) {
 		$data['downloadLink'] = "<li><a href=\"workspace/workspace.php?op=downloadFile&fn=" . $data['_id_URL'] . "\"><i class=\"fa fa-download\"></i> Download file </a></li>";
 		$data['downloadFolderLink'] = "<li><a href=\"workspace/workspace.php?op=downloadtgz&fn=" . $data['_id_URL'] . "\"><i class=\"fa fa-download\"></i> Download Folder</a></li>";
-	} elseif (canExport()) {
+	} elseif (canExport() && !empty($data['tool']) && !isset($data['files'])) {
+		// only files produced by a tool execution can be exported
 		$data['downloadLink'] = "<li><a href=\"javascript:requestExport('" . $data['_id_URL'] . "');\"><i class=\"fa fa-paper-plane\"></i> Request export </a></li>";
 	}
 
@@ -1001,7 +1002,8 @@ function formatData($data)
 		$data['execDetails'] = "";
 	}
 
-	if (isset($data['log_file'])) {
+	// job logs are only available to administrators
+	if (isset($data['log_file']) && canReadJobLogs()) {
 		if (preg_match('/^\//', $data['log_file'])) {
 			$data['log_file'] = str_replace($GLOBALS['userDataDir'] . "/", "", $data['log_file']);
 		}
@@ -1369,7 +1371,7 @@ function processFinishedJobInfo($projectDir, $job, $pid, $title, &$filesPending)
 		getProjectLogger()->error("Cannot obtain results from '$title' in folder '" . basename($job['executionDirectories']['executionDir']) . "'. Job metadata is not valid.");
 		getProjectLogger()->error("Failed to register $pid job outfiles. Job metadata has toolId '" . $job['toolId'] . "'");
 		LoggerFactory::getPersistentLogger()->error("Failed to register {pid} job outfiles. Tool {toolId} not registered.", array('pid' => $pid, 'toolId' => $job['toolId']));
-		$job_in_err = 1;
+		registerJobLogs($projectDir, $job + array('pid' => $pid));
 		return;
 	}
 
@@ -1555,31 +1557,15 @@ function processFinishedJobInfo($projectDir, $job, $pid, $title, &$filesPending)
 		getProjectLogger()->error("JOB $pid FINISHED but with errors");
 		LoggerFactory::getPersistentLogger()->error("Job {pid} finished with errors. Failed to register all job outfiles.", array('pid' => $pid));
 
-		$logFileP = $job['executionDirectories']['executionLogFile'];
-		$logFile  = fromAbsPath_toPath($job['executionDirectories']['executionLogFile']);
-
 		// force flash disk status
 		scandir($GLOBALS['userDataDir'] . $_SESSION['internalUserId'] . "/" . $job['project']);
-
-		// job has log
-		if (is_file($logFileP)) {
-			$logId  = getGSFileId_fromPath($logFile);
-			if (is_null($logId)) {
-				$logMeta['description'] = "Job log file";
-				$logMeta['format']      = "ERR";
-				$metaDataLog = prepMetadataLog($logMeta, $logFile);
-				try {
-					$logInfo = saveResults($projectDir, $logFile, $metaDataLog, $job);
-					$filesPending[$logInfo['_id']] = $logInfo;
-				} catch (Exception $e) {
-					$_SESSION['errorData']['Error'][] = $e->getMessage();
-				}
-			}
-		}
 	} else {
 		getProjectLogger()->info("JOB $pid finished successfully.");
 		LoggerFactory::getPersistentLogger()->info("Job {pid} finished successfully.", array('pid' => $pid));
 	}
+
+	// job logs are registered for every job, as files only administrators can see
+	registerJobLogs($projectDir, $job + array('pid' => $pid));
 }
 
 

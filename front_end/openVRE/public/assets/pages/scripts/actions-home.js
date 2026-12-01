@@ -238,6 +238,10 @@ function getProgress() {
 
 			$('#modalProgress .modal-body #meta-progress').html(obj.progress);
 			$('#modalProgress .modal-body #meta-log').html(obj.log);
+			// the raw job log is only sent to administrators
+			if (obj.logAvailable === false) {
+				$("#btn-modal-log").prop("disabled", true);
+			}
 
 			//
 

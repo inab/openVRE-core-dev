@@ -32,40 +32,27 @@ function buildToolAgent(string $toolId, ?array $tool): array
 
 
 /**
- * Source activity of an export: the tool job that produced the files of the
- * execution folder, or the upload when the folder has no job (e.g. uploads).
+ * Source activity of an export: the tool job (batch or interactive session)
+ * that produced the files of the execution folder.
  */
 function buildSourceActivity(array $folder): array
 {
-	$activity = array(
-		"@type"                  => "prov:Activity",
-		"@id"                    => airlockTreUri("job", $folder['_id']),
-		"airlock:executionId"    => basename($folder['path']),
-		"airlock:jobStateAtMove" => "DONE",
-	);
-
-	if (empty($folder['tool'])) {
-		return $activity + array(
-			"name"                           => "Files uploaded to the openVRE workspace",
-			"airlock:jobType"                => "upload",
-			"prov:wasAssociatedWith"         => buildToolAgent("openvre-workspace", null),
-			"airlock:provenanceCompleteness" => array(
-				"airlock:level"  => "source_record_only",
-				"airlock:reason" => "Files uploaded or imported into the openVRE workspace; no producing job is recorded.",
-			),
-		);
-	}
-
 	$tool = $GLOBALS['toolsCol']->findOne(array('_id' => $folder['tool']));
-	$activity += array(
-		"name"                           => ($tool['name'] ?? $folder['tool']) . " job",
-		"airlock:jobType"                => isset($tool['infrastructure']['container_port']) ? "interactive" : "batch",
+	$interactive = isset($tool['infrastructure']['container_port']);
+	$completeness = $interactive
+		? array("airlock:level" => "session_level", "airlock:reason" => "Interactive session; exact script or command lineage is not captured.")
+		: array("airlock:level" => "job_level", "airlock:reason" => "openVRE tool job; tool, inputs and arguments are recorded, command-level lineage is not captured.");
+
+	$activity = array(
+		"@type"                          => "prov:Activity",
+		"@id"                            => airlockTreUri("job", $folder['_id']),
+		"name"                           => ($tool['name'] ?? $folder['tool']) . ($interactive ? " session" : " job"),
+		"airlock:executionId"            => basename($folder['path']),
+		"airlock:jobType"                => $interactive ? "interactive" : "batch",
+		"airlock:jobStateAtMove"         => "DONE",
 		"prov:wasAssociatedWith"         => buildToolAgent($folder['tool'], $tool),
 		"prov:used"                      => buildJobInputs($folder),
-		"airlock:provenanceCompleteness" => array(
-			"airlock:level"  => "job_level",
-			"airlock:reason" => "openVRE tool job; tool, inputs and arguments are recorded, command-level lineage is not captured.",
-		),
+		"airlock:provenanceCompleteness" => $completeness,
 	);
 	if (isset($tool['infrastructure']['cpus'], $tool['infrastructure']['memory'])) {
 		$activity["airlock:executionEnvironment"] = array(
@@ -129,24 +116,20 @@ function buildLandingFileObject(array $file, array $staged, array $activity, str
 
 
 /**
- * Log file of the job of an execution folder, as a workspace file record, so
- * it can be landed as a supporting artifact. Null when there is none.
+ * Registered log of the job of an execution folder (see jobLogs.inc.php), to
+ * be landed as a supporting artifact. Null when the job has no registered log.
  */
-function getJobLogFile(array $folder, array $selectedIds): ?array
+function getJobLogFile(array $folder): ?array
 {
 	$logFile = (string) ($folder['log_file'] ?? "");
 	$path = str_starts_with($logFile, "/") ? fromAbsPath_toPath($logFile) : $logFile;
-	$exists = $path !== "" && is_file($GLOBALS['userDataDir'] . "/" . $path);
-	$logId = null;
-	if ($exists) {
-		$logId = getGSFileId_fromPath($path) ?: ("log_" . $folder['_id']);
-	}
-	// already exported as a releasable file, or no log at all
-	if (is_null($logId) || in_array($logId, $selectedIds, true)) {
+	$logId = $path !== "" && is_file($GLOBALS['userDataDir'] . "/" . $path) ? getGSFileId_fromPath($path) : null;
+	$log = is_null($logId) ? null : getGSFile_fromId($logId);
+	if (is_null($log)) {
 		return null;
 	}
 
-	return array("_id" => $logId, "path" => $path, "format" => "LOG", "data_type" => "job_log", "description" => "Log of the job that produced the exported files; supporting context, not for release.");
+	return $log + array("description" => "Log of the job that produced the exported files; supporting context, not for release.");
 }
 
 

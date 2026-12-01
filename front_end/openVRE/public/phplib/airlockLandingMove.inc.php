@@ -112,6 +112,9 @@ function getExportableFile(string $fileId): array
 	if (isset($file['files'])) {
 		throw new UnexpectedValueException("Folders cannot be exported. Select the files instead.");
 	}
+	if (isAdminOnlyFile($file)) {
+		throw new UnexpectedValueException("Job log files cannot be exported.");
+	}
 	if (str_starts_with($file['path'], "/gpfs/") || !empty($file['remote'])) {
 		throw new UnexpectedValueException("Remote file '" . basename($file['path']) . "' cannot be exported yet.");
 	}
@@ -132,8 +135,8 @@ function getExportExecutionFolder(array $files): array
 		throw new UnexpectedValueException("Files of different executions cannot be exported together. Export them separately.");
 	}
 	$folder = getGSFile_fromId(reset($folderIds));
-	if (is_null($folder)) {
-		throw new UnexpectedValueException("Execution folder of the files not found.");
+	if (is_null($folder) || empty($folder['tool'])) {
+		throw new UnexpectedValueException(AIRLOCK_MSG_ONLY_EXECUTIONS);
 	}
 
 	return $folder;
@@ -172,7 +175,7 @@ function requestLandingMove(array $fileIds): array
 	$files = array_map('getExportableFile', $fileIds);
 	$folder = getExportExecutionFolder($files);
 	$project = exportFileLocation($files[0])['project'];
-	$logFile = getJobLogFile($folder, $fileIds);
+	$logFile = getJobLogFile($folder);
 	$activity = buildSourceActivity($folder);
 
 	$user = getUserById($_SESSION['userId']);

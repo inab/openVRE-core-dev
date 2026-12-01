@@ -109,6 +109,10 @@ switch (pathinfo($_SERVER['PHP_SELF'])['filename']) {
 		$currentSection = 'ad';
 		$currentSubSection = 'aj';
 		break;
+	case 'jobLogs':
+		$currentSection = 'ad';
+		$currentSubSection = 'al';
+		break;
 	case 'help':
 		$currentSection = 'he';
 		$a = explode("/", dirname($_SERVER['PHP_SELF']));
@@ -366,6 +370,11 @@ $datasets = [];
 								<li class="nav-item  <?php if ($currentSubSection == 'aj') { ?>active open<?php } ?>">
 									<a href="admin/adminJobs.php" class="nav-link ">
 										<span class="title">Job Administration</span>
+									</a>
+								</li>
+								<li class="nav-item  <?php if ($currentSubSection == 'al') { ?>active open<?php } ?>">
+									<a href="admin/jobLogs.php" class="nav-link ">
+										<span class="title">Job Logs</span>
 									</a>
 								</li>
 							<?php } ?>

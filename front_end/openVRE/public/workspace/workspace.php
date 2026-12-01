@@ -35,6 +35,7 @@ $fileData = $GLOBALS['filesCol']->findOne(array('_id' => $_REQUEST['fn'], 'owner
 $fileMeta = $GLOBALS['filesMetaCol']->findOne(array('_id' => $_REQUEST['fn']));
 $filePath = getAttr_fromGSFileId($_REQUEST['fn'], 'path');
 $rfn      = $GLOBALS['userDataDir'] . "/$filePath";
+$fileRecord = array_merge((array) ($fileData ?? array()), (array) ($fileMeta ?? array()));
 
 // user project directory
 $userPath = getAttr_fromGSFileId($user->getDataDir(), "path");
@@ -53,6 +54,7 @@ if (isset($_REQUEST['op'])) {
 
 		case 'downloadFile':
 			if (canDownload()) {
+				assertCanReadFile($rfn, $fileRecord);
 				set_time_limit(0);
 				ini_set('memory_limit', '512M');
 
@@ -78,6 +80,7 @@ if (isset($_REQUEST['op'])) {
 				foreach ($_GET['fn'] as $v) {
 					if ($v !== 'undefined') {
 						$filePath2 = getAttr_fromGSFileId($v, 'path');
+						assertCanReadFile($GLOBALS['userDataDir'] . "/" . $filePath2, (array) getGSFile_fromId($v, "onlyMetadata"));
 						$relpath = implode("/", array_slice(explode('/', $filePath2), 0, -1));
 						$filnam = end(explode('/', $filePath2));
 						$rfn2      = $GLOBALS['userDataDir'] . "/$relpath";
@@ -117,7 +120,7 @@ if (isset($_REQUEST['op'])) {
 				$newName = $_REQUEST['fn'] . ".tar.gz";
 				$tmpZip = $GLOBALS['userDataDir'] . "/" . $userPath . "/" . $GLOBALS['tmpUser_dir'] . "/" . basename($newName);
 
-				$cmd = "/bin/tar -czf $tmpZip -C $rfn . 2>&1";
+				$cmd = "/bin/tar -czf $tmpZip " . jobLogTarExcludes((string) $_REQUEST['fn']) . "-C $rfn . 2>&1";
 
 				exec($cmd, $output);
 				if (!is_file($tmpZip)) {
@@ -138,6 +141,7 @@ if (isset($_REQUEST['op'])) {
 
 		case 'openPlainFileEdit':
 			if (hasPermissions($_SESSION['userId'], Permission::EditFile)) {
+				assertCanReadFile($rfn, $fileRecord);
 				$text = file_get_contents($rfn);
 ?>
 				<form action="" method="post">
@@ -157,6 +161,7 @@ if (isset($_REQUEST['op'])) {
 
 		case 'openPlainFile':
 			if (hasPermissions($_SESSION['userId'], Permission::ReadFile)) {
+				assertCanReadFile($rfn, $fileRecord);
 				$fileInfo = pathinfo($rfn);
 				$contentType = "text/plain";
 				$fileExtension = $fileInfo['extension'];
@@ -196,9 +201,9 @@ if (isset($_REQUEST['op'])) {
 					throw new UnexpectedValueException("Cannot open file. Variable 'fnPath' not received.");
 				}
 
-				$rfn = (preg_match('/^\//', $_REQUEST['fnPath'])
-					? $_REQUEST['fnPath']
-					: $GLOBALS['userDataDir'] . "/" . $_REQUEST['fnPath']);
+				// only paths inside the user's data directory (any user's for admins)
+				$rfn = resolveReadablePath((string) $_REQUEST['fnPath']);
+				assertCanReadFile($rfn);
 
 				$fileInfo = pathinfo($rfn);
 				$contentType = "text/plain";

@@ -108,7 +108,8 @@ $status = checkStatus($_GET['pid']);
 
                     </div>
 
-                    <?php if (isset($status["job"])) {
+                    <?php // raw launcher logs are only for administrators; users follow the status above
+                    if (isset($status["job"]) && canReadJobLogs()) {
 
                         $job = $status["job"];
 

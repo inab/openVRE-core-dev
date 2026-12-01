@@ -6,6 +6,10 @@ redirectOutside();
 $job = getUserJobPid($_SESSION['userId'],$_REQUEST["pid"]);
 $mt = $job[$_REQUEST["pid"]];
 
+// users follow the progress steps; the raw job log is only for administrators
+$logAvailable = canReadJobLogs();
+$waitingMsg = $logAvailable ? 'Running job (Go to View Raw Log for more details)' : 'Running job, please wait';
+
 
 /*
  * POSSIBLE STATES:
@@ -46,7 +50,7 @@ if(file_exists($mt['executionDirectories']['executionLogFile'])) {
                                         '<i class=\"fa fa-spinner fa-spin fa-fw\" aria-hidden=\"true\"></i>'.
                                 '</span>'.
                                 '<span class=\"progress-text bold progress-msg-progress\">'.
-                                        'Running job (Go to View Raw Log for more details)'
+                                        $waitingMsg
                                 .'</span>'.
                         '</li>';
 
@@ -136,4 +140,8 @@ if(file_exists($mt['executionDirectories']['executionLogFile'])) {
 // ************** ****************
 
 
-echo '{"log":"'.$log.'", "progress":"'.$progress.'"}';
+if (!$logAvailable) {
+        $log = "";
+}
+
+echo '{"log":"'.$log.'", "progress":"'.$progress.'", "logAvailable":'.($logAvailable ? 'true' : 'false').'}';

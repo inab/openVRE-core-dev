@@ -36,18 +36,25 @@ const AIRLOCK_ROLE_SUPPORTING         = "supporting";
 
 const AIRLOCK_MSG_NOT_ALLOWED         = "User not allowed to export files.";
 const AIRLOCK_MSG_EXPORT_NOT_FOUND    = "Export request %s not found.";
+const AIRLOCK_MSG_ONLY_EXECUTIONS     = "Only files produced by a tool execution can be exported.";
 
-// JSON-LD mappings and vocabularies of the Airlock contract v1
+// JSON-LD namespaces of the Airlock contract v1. They are identifiers that
+// must match the contract exactly, not URLs that are fetched.
+const AIRLOCK_NS_SCHEMA    = "http://schema.org/"; // NOSONAR
+const AIRLOCK_NS_CROISSANT = "http://mlcommons.org/croissant/"; // NOSONAR
+const AIRLOCK_NS_PROV      = "http://www.w3.org/ns/prov#"; // NOSONAR
+const AIRLOCK_NS_DCT       = "http://purl.org/dc/terms/"; // NOSONAR
+
 const AIRLOCK_JSONLD_CONTEXT = array(
-	"@vocab"  => "http://schema.org/",
-	"sc"      => "http://schema.org/",
-	"cr"      => "http://mlcommons.org/croissant/",
-	"prov"    => "http://www.w3.org/ns/prov#",
-	"dct"     => "http://purl.org/dc/terms/",
+	"@vocab"  => AIRLOCK_NS_SCHEMA,
+	"sc"      => AIRLOCK_NS_SCHEMA,
+	"cr"      => AIRLOCK_NS_CROISSANT,
+	"prov"    => AIRLOCK_NS_PROV,
+	"dct"     => AIRLOCK_NS_DCT,
 	"airlock" => "https://example.org/airlock#",
 	"tre"     => "https://example.org/tre#",
 );
-const AIRLOCK_VOCABULARY = array("http://schema.org/", "http://mlcommons.org/croissant/", "http://www.w3.org/ns/prov#");
+const AIRLOCK_VOCABULARY = array(AIRLOCK_NS_SCHEMA, AIRLOCK_NS_CROISSANT, AIRLOCK_NS_PROV);
 const AIRLOCK_JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS;
 
 

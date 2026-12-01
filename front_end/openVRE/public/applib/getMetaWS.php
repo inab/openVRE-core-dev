@@ -443,10 +443,11 @@ if ($user->getType() ==  UserType::Admin->value || $user->getType() == UserType:
 
 <div id="meta-log">
 	<?php
-	// Log button
-	if (file_exists($mt['log_file'])) { ?>
+	// Log button (job logs are only available to administrators)
+	$showLog = canReadJobLogs();
+	if ($showLog && file_exists($mt['log_file'])) { ?>
 		<a href="workspace/workspace.php?op=openPlainFileFromPath&fnPath=<?php echo urlencode($mt['log_file']); ?>" class="btn green" target="_blank"><i class="fa fa-file-text-o"></i> VIEW LOG FILE </a>
-	<?php } else { ?>
+	<?php } elseif ($showLog) { ?>
 		<a href="javascript:;" class="btn grey tooltips" data-container="body" data-html="true" data-placement="bottom" data-original-title="<p align='left' style='margin:0'>File not available</p>"><i class="fa fa-exclamation-triangle"></i> VIEW LOG FILE </a>
 	<?php }
 

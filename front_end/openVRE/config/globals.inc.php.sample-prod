@@ -88,6 +88,10 @@ $GLOBALS['airlockRecipientGroup'] = getenv('AIRLOCK_RECIPIENT_GROUP'); // releas
 $GLOBALS['airlockLandingConformsTo']    = getenv('AIRLOCK_LANDING_CONFORMS_TO') ?: 'https://example.org/profiles/airlock-landing-move-create-v1,https://example.org/profiles/openvre-landing-move-create-v1'; // contract profiles of landing moves, comma separated
 $GLOBALS['airlockSubmissionConformsTo'] = getenv('AIRLOCK_SUBMISSION_CONFORMS_TO') ?: 'https://example.org/profiles/airlock-egress-submission-create-v1'; // contract profiles of egress submissions, comma separated
 $GLOBALS['airlockSslCaFile']      = getenv('AIRLOCK_SSL_CAFILE'); // optional CA bundle for the Airlock API
+$GLOBALS['airlockOidcAudience']     = getenv('AIRLOCK_OIDC_AUDIENCE'); // Keycloak client of the Airlock API. If set, the user token is exchanged for one with this audience; empty forwards the user token
+$GLOBALS['airlockOidcClientId']     = getenv('AIRLOCK_OIDC_CLIENT_ID') ?: getenv('KEYCLOAK_CLIENT'); // client allowed to exchange tokens
+$GLOBALS['airlockOidcClientSecret'] = getenv('AIRLOCK_OIDC_CLIENT_SECRET') ?: getenv('KEYCLOAK_SECRET');
+$GLOBALS['airlockOidcTokenUrl']     = getenv('AIRLOCK_OIDC_TOKEN_URL') ?: $GLOBALS['urlAccessToken']; // Keycloak token endpoint
 
 // Google Analytics
 #$GLOBALS['GA_TAG']; // if used, set the id for: https://www.googletagmanager.com/gtag/js?id=

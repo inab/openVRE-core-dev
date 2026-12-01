@@ -39,24 +39,7 @@ class AirlockClient
             throw new \UnexpectedValueException("Airlock is not configured (AIRLOCK_URL is empty).");
         }
 
-        return new self($GLOBALS['airlockUrl'], self::currentAccessToken(), $GLOBALS['airlockSslCaFile'] ?? null);
-    }
-
-
-    /**
-     * The user's access token. mod_auth_openidc refreshes the one in the
-     * request environment, so it is preferred over the one stored in session.
-     */
-    private static function currentAccessToken(): string
-    {
-        if (!empty($_SERVER['OIDC_access_token'])) {
-            return $_SERVER['OIDC_access_token'];
-        }
-        if (!empty($_SESSION['userToken']) && is_object($_SESSION['userToken']) && !$_SESSION['userToken']->hasExpired()) {
-            return $_SESSION['userToken']->getToken();
-        }
-
-        throw new \UnexpectedValueException("No valid user token to authenticate against the Airlock. Please, log in again.");
+        return new self($GLOBALS['airlockUrl'], AirlockTokenProvider::getToken(), $GLOBALS['airlockSslCaFile'] ?? null);
     }
 
 

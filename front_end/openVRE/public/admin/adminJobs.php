@@ -144,6 +144,10 @@ $usersWithJobs = getAllUserJobs();
                                                                             <i class="fa fa-check-circle"></i> Cancel job user</a>
                                                                     </li>
                                                                     <li>
+                                                                        <a class="" target="_blank" href="applib/getJobLog.php?pid=<?php echo urlencode($pid); ?>&user=<?php echo urlencode($login); ?>">
+                                                                            <i class="fa fa-file-text-o"></i> View job log</a>
+                                                                    </li>
+                                                                    <li>
                                                                         <a class="" href="applib/loginImpersonate.php?id=<?php echo $login; ?>">
                                                                             <i class="fa fa-user"></i> Impersonate user</a>
                                                                     </li>
