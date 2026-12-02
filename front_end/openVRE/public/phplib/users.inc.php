@@ -223,14 +223,12 @@ function loadUserWithToken(User $user, $userInfo, $token)
         throw new UnexpectedValueException("Requested user is inactive. Cannot load user.");
     }
 
-    // OIDC requires "sub"; without it the token is not a valid login.
     if (empty($userInfo['sub'])) {
         getUsersLogger()->error("OIDC user info has no 'sub' claim. Cannot load user.");
         throw new UnexpectedValueException("OIDC user info has no 'sub' claim. Cannot load user.");
     }
     $user->setLastLogin(moment());
     $user->setSecretsId($userInfo['sub']);
-    // Roles come only from Keycloak's "roles" claim at every login; none when it is missing.
     $user->setRoles(isset($userInfo['roles']) ? explode(',', $userInfo['roles']) : []);
     $_SESSION['userToken'] = $token;
     $_SESSION['tokenInfo'] = $userInfo;
