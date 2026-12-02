@@ -223,9 +223,13 @@ function loadUserWithToken(User $user, $userInfo, $token)
         throw new UnexpectedValueException("Requested user is inactive. Cannot load user.");
     }
 
+    if (empty($userInfo['sub'])) {
+        getUsersLogger()->error("OIDC user info has no 'sub' claim. Cannot load user.");
+        throw new UnexpectedValueException("OIDC user info has no 'sub' claim. Cannot load user.");
+    }
     $user->setLastLogin(moment());
     $user->setSecretsId($userInfo['sub']);
-    $user->setRoles(explode(',', $userInfo['roles']));
+    $user->setRoles(isset($userInfo['roles']) ? explode(',', $userInfo['roles']) : []);
     $_SESSION['userToken'] = $token;
     $_SESSION['tokenInfo'] = $userInfo;
     $_SESSION['userId'] = $user->get_id();
