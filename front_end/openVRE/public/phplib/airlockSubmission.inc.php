@@ -107,7 +107,7 @@ function buildEgressSubmissionRequest(array $export, string $clientRequestId, ar
 
 	return airlockRequestHead("airlock:EgressSubmissionCreateRequest", 'airlockSubmissionConformsTo') + array(
 		"airlock:clientRequestId"        => $clientRequestId,
-		"airlock:requestedBy"            => array("@type" => "sc:Person", "@id" => airlockTreUri("user", $user->getSecretsId())),
+		"airlock:requestedBy"            => airlockRequester($user),
 		"airlock:usesLandingArtifactSet" => array(array("@id" => $export['artifactSetId'])),
 		"airlock:selectedFiles"          => array_map(fn($id) => array("@id" => $id), $export['landingArtifactIds']),
 		"airlock:releaseRequest"         => array(

@@ -44,6 +44,24 @@ class AirlockTokenProvider
 
 
     /**
+     * OIDC principal of the logged user as Airlock derives it from the bearer
+     * token, "issuer|subject", read from the user's token claims. Null when
+     * the token has no readable issuer and subject.
+     */
+    public static function principalId(): ?string
+    {
+        $parts = explode(".", self::userToken());
+        $payload = count($parts) === 3 ? base64_decode(strtr($parts[1], '-_', '+/'), true) : false;
+        $claims = $payload === false ? null : json_decode($payload, true);
+        if (empty($claims['iss']) || empty($claims['sub'])) {
+            return null;
+        }
+
+        return $claims['iss'] . "|" . $claims['sub'];
+    }
+
+
+    /**
      * The user's access token. mod_auth_openidc refreshes the one in the
      * request environment, so it is preferred over the one stored in session.
      */

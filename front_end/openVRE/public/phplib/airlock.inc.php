@@ -25,7 +25,9 @@
  */
 
 use OpenVRE\AirlockException;
+use OpenVRE\AirlockTokenProvider;
 use OpenVRE\LoggerFactory;
+use OpenVRE\User;
 
 
 const AIRLOCK_PREFIX                  = "airlock:";
@@ -80,6 +82,18 @@ function airlockTreUri(string ...$parts): string
 	$prefix = str_ends_with($prefix, "://") ? $prefix : rtrim($prefix, "/") . "/";
 
 	return $prefix . implode("/", array_map('rawurlencode', $parts));
+}
+
+
+/**
+ * Requester of an Airlock request: tre://user/<issuer|subject>, the principal
+ * Airlock derives from the bearer token, or the Keycloak subject as fallback.
+ */
+function airlockRequester(User $user): array
+{
+	$principal = AirlockTokenProvider::principalId() ?? $user->getSecretsId();
+
+	return array("@type" => "sc:Person", "@id" => airlockTreUri("user", $principal));
 }
 
 

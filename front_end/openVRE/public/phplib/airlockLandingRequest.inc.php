@@ -201,7 +201,7 @@ function buildLandingMoveRequest(array $record, array $artifactSet, array $activ
 	$request = airlockRequestHead("airlock:LandingMoveCreateRequest", 'airlockLandingConformsTo') + array(
 		"airlock:clientRequestId" => $record['_id'],
 		"airlock:sourceSystem"    => array("@type" => "airlock:SourceSystem", "airlock:systemType" => "TRE", "airlock:systemName" => "OpenVRE"),
-		"airlock:requestedBy"     => array("@type" => "sc:Person", "@id" => airlockTreUri("user", $user->getSecretsId())),
+		"airlock:requestedBy"     => airlockRequester($user),
 		"airlock:project"         => array("@type" => "airlock:TREProject", "@id" => airlockTreUri("project", $record['project'])),
 		"airlock:artifactSet"     => $artifactSet,
 		"airlock:sourceActivity"  => $activity,
