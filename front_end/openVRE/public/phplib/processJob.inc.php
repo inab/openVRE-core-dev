@@ -1,5 +1,6 @@
 <?php
 
+use OpenVRE\K8sSession;
 use OpenVRE\Launcher;
 use OpenVRE\LoggerFactory;
 use OpenVRE\NotFoundException;
@@ -96,6 +97,32 @@ function execJob($workDir, $shFile, $queue, $jobManager, $cpus = 1, $mem = 0, $j
 }
 
 
+/**
+ * The launcher a job was started with. Callers that know the job pass it; for
+ * the others it is read from the saved job. Numeric pids without a saved
+ * launcher are SGE jobs, as before.
+ */
+function jobLauncher($pid, $launcherType = null, $login = null): ?string
+{
+    if ($launcherType instanceof Launcher) {
+        return $launcherType->value;
+    }
+    if (!empty($launcherType)) {
+        return $launcherType;
+    }
+    $pid = (string)$pid;
+    $login = $login ?: ($_SESSION['userId'] ?? null);
+    $job = $login ? (getUserJobPid($login, $pid)[$pid] ?? null) : null;
+    if (!empty($job['launcher'])) {
+        return $job['launcher'];
+    }
+    if (is_numeric($pid)) {
+        return Launcher::SGE->value;
+    }
+    return null;
+}
+
+
 function getRunningJobInfo($pid, $launcherType = null)
 {
     if (is_null($pid)) {
@@ -103,36 +130,21 @@ function getRunningJobInfo($pid, $launcherType = null)
         throw new NotFoundException("Job ID not found in session.");
     }
 
-    if (is_null($launcherType) && is_numeric($pid)) {
-        $launcherType = Launcher::SGE;
-    } elseif (is_null($launcherType) && strpos((string)$pid, "-") !== false) {
-        $launcherType = Launcher::kubernetes_native;
+    $launcherType = jobLauncher($pid, $launcherType);
+    switch ($launcherType) {
+        case Launcher::SGE->value:
+        case Launcher::docker_SGE->value:
+        case Launcher::docker_SGE_EGA->value:
+            return (new ProcessSGE())->getRunningJobInfo($pid);
+        case Launcher::kubernetes_batch->value:
+            return (new ProcessK8s())->getRunningJobInfo($pid);
+        case Launcher::kubernetes_interactive->value:
+            return (new K8sSession())->getRunningJobInfo($pid);
+        case Launcher::slurm->value:
+            return (new ProcessSlurm())->getRunningJobInfo($pid);
     }
-
-    if (Launcher::tryFrom($launcherType) === null) {
-        $launcherType = "SGE";
-    } elseif (strpos((string)$pid, "-") !== false) {
-        $launcherType = "kubernetes_native";
-    }
-
-    if (Launcher::tryFrom($launcherType) === null) {
-        getJobProcessLogger()->error("Cannot monitor job '$pid' of type '$launcherType'. Launcher not implemented.");
-        throw new UnexpectedValueException("Cannot monitor job '$pid' of type '$launcherType'. Launcher not implemented.");
-    }
-
-    $job = [];
-    if (in_array($launcherType, [Launcher::SGE->value, Launcher::docker_SGE->value, Launcher::docker_SGE_EGA->value], true)) {
-        $process = new ProcessSGE();
-        $job = $process->getRunningJobInfo($pid);
-    } elseif ($launcherType == Launcher::kubernetes_native->value) {
-        $process = new ProcessK8s();
-        $job = $process->getRunningJobInfo($pid);
-    } elseif ($launcherType == Launcher::slurm->value) {
-        $process = new ProcessSlurm();
-        $job = $process->getRunningJobInfo($pid);
-    }
-
-    return $job;
+    getJobProcessLogger()->error("Cannot monitor job '$pid' of type '$launcherType'. Launcher not implemented.");
+    throw new UnexpectedValueException("Cannot monitor job '$pid' of type '$launcherType'. Launcher not implemented.");
 }
 
 
@@ -225,55 +237,49 @@ function delJob($pid, $launcherType = null, $login = null)
         getJobProcessLogger()->error("Job ID not provided.");
         throw new NotFoundException("Job ID not provided.");
     }
+    $launcherType = jobLauncher($pid, $launcherType, $login);
+    $login = $login ?: $_SESSION['userId'];
 
-    $userId = $login ?? $_SESSION['userId'];
-    $user = getUserById($userId);
-
-    // guess launcher
-    if (!$launcherType && is_numeric($pid)) {
-        $launcherType = Launcher::docker_SGE;
-    } elseif (strpos((string)$pid, "-") !== false) {
-        $launcherType = Launcher::kubernetes_native;
+    if ($launcherType === Launcher::kubernetes_interactive->value) {
+        list($ok, $msg) = (new K8sSession())->stop($pid);
+        if (!$ok) {
+            getJobProcessLogger()->error("delJob kubernetes_interactive pid=$pid failed: $msg");
+            throw new UnexpectedValueException("Cannot stop interactive session [id = $pid]. $msg");
+        }
+        $_SESSION['errorData']['Info'][] = "Interactive session stopped.";
+        delUserJob($login, $pid);
+        return true;
     }
 
     // cancel job
-    $r_sge = false;
-    if ($launcherType == Launcher::SGE || $launcherType == Launcher::docker_SGE) {
-        $processSGE = new ProcessSGE();
-        list($r_sge, $msg_sge) = $processSGE->stop($pid);
-    } elseif ($launcherType == "kubernetes_native") {
-        getJobProcessLogger()->debug("delJob kubernetes_native pid=$pid calling ProcessK8s::stop");
-        $processK8s = new ProcessK8s();
-        list($r_sge, $msg_sge) = $processK8s->stop($pid);
-        getJobProcessLogger()->debug(
-            "delJob kubernetes_native pid=$pid stop_ok=" . ($r_sge ? "1" : "0")
-                . " msg=" . $msg_sge
-        );
+    if ($launcherType == Launcher::SGE->value || $launcherType == Launcher::docker_SGE->value) {
+        list($stopped, $msg) = (new ProcessSGE())->stop($pid);
+    } elseif ($launcherType == Launcher::kubernetes_batch->value) {
+        list($stopped, $msg) = (new ProcessK8s())->stop($pid);
     } else {
         getJobProcessLogger()->error("Cannot delete job of type '$launcherType' [id = $pid]. Launcher not implemented.");
         throw new UnexpectedValueException("Cannot delete job of type '$launcherType' [id = $pid]. Launcher not implemented.");
     }
 
-    $jobUser = $user->getLastJobs()[$pid];
-
-    if ($jobUser && $jobUser['job_type'] == "interactive") {
+    $jobUser = getUserById($login)?->getLastJobs()[$pid] ?? null;
+    if ($jobUser && ($jobUser['job_type'] ?? '') === "interactive") {
         return false;
     }
 
-    if ($r_sge === false) {
-        getProcessValidationLogger()->error("Cannot delete $launcherType job [id = $pid].<br/> SGE Error: $msg_sge<br/>Docker Error");
-        throw new UnexpectedValueException("Cannot delete $launcherType job [id = $pid].<br/> SGE Error: $msg_sge<br/>Docker Error");
+    if ($stopped === false) {
+        getJobProcessLogger()->error("Cannot delete $launcherType job [id = $pid]. Error: $msg");
+        throw new UnexpectedValueException("Cannot delete $launcherType job [id = $pid]. Error: $msg");
     }
 
     $_SESSION['errorData']['Info'][] = "Job successfully cancelled";
     LoggerFactory::getPersistentLogger()->info("Job {pid} successfully cancelled", array('pid' => $pid));
 
-    // wait to make qdel/terminateActivity effective
-    sleep(15);
-
-    if (!$login) {
-        $login = $_SESSION['userId'];
+    // Give qdel time to take effect. The scheduler's DELETE is already done
+    // when it returns, so Kubernetes Jobs need no wait.
+    if ($launcherType != "kubernetes_batch") {
+        sleep(15);
     }
+    return true;
 }
 
 

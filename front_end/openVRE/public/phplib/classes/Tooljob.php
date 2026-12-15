@@ -20,6 +20,7 @@ class Tooljob
     public Launcher $launcher;
     public $job_type;
     public $containerName;
+    public $access_path;       // Kubernetes sessions: gateway path (web) or Guacamole link (desktop)
     public $isInternal;
 
     // Paths to files genereted during ToolJob execution
@@ -1204,8 +1205,18 @@ class Tooljob
         $cpus = $launcherInfo['cpus'] ?? $tool['infrastructure']['cpus'];
         $queue = $launcherInfo['queue'] ?? $tool['infrastructure']['clouds'][$this->site['_id']]['queue'];
         $this->logger->info("Resolved Parameters: Queue=$queue, CPUs=$cpus, Memory=$memory");
+
+        if ($jobManager === Launcher::kubernetes_native->value && !empty($tool['infrastructure']['interactive'])) {
+            return $this->enqueueInteractiveK8s($tool, $cpus, $memory);
+        }
+        if ($jobManager === Launcher::kubernetes_native->value) {
+            // Saved with the job: status and stop requests are routed by it
+            // (kubernetes_batch here, kubernetes_interactive for sessions).
+            $this->launcher = Launcher::kubernetes_batch;
+        }
+
         $jobOptions = array();
-        if ($jobManager == Launcher::kubernetes_native) {
+        if ($jobManager === Launcher::kubernetes_native->value) {
             $jobOptions["image"] = $tool['infrastructure']['container_image'] ?? "";
             if ($jobOptions["image"] === "") {
                 throw new UnexpectedValueException("Missing infrastructure.container_image for kubernetes_native launcher.");
@@ -1216,6 +1227,9 @@ class Tooljob
                     $jobOptions["env"][$env_key] = (string)$env_value;
                 }
             }
+            if (!empty($tool['infrastructure']['image_pull_secrets']) && is_array($tool['infrastructure']['image_pull_secrets'])) {
+                $jobOptions["image_pull_secrets"] = $tool['infrastructure']['image_pull_secrets'];
+            }
         }
 
         $pid = execJob($this->executionDirectories->executionDir, $this->executionDirectories->executionSubmissionFile, $queue, $jobManager, $cpus, $memory, $jobOptions);
@@ -1224,6 +1238,80 @@ class Tooljob
 
         $this->pid = $pid;
         return $pid;
+    }
+
+
+    /**
+     * Mounts for infrastructure.volumes of a Kubernetes interactive tool: each
+     * folder is created in the project (on disk and in the workspace listing)
+     * and mapped to its path in the container, as the Docker launcher does.
+     */
+    protected function prepareK8sVolumes($tool)
+    {
+        $mounts = array();
+        $volumes = $tool['infrastructure']['volumes'] ?? array();
+        if (!is_array($volumes)) {
+            return $mounts;
+        }
+        $projectRel = $_SESSION['internalUserId'] . "/" . $this->project;
+        foreach ($volumes as $hostDir => $containerDir) {
+            $mount = K8sSessionRequest::volumeMount($this->jobDirectories->userDir . "/" . $this->project, $hostDir, $containerDir);
+            if ($mount === null) {
+                continue;
+            }
+            $this->registerProjectDir($projectRel . "/" . trim($hostDir, "/"), $mount['host_path']);
+            $mounts[] = $mount;
+        }
+        return $mounts;
+    }
+
+
+    /** Creates a project folder on disk and lists it in the workspace (idempotent). */
+    protected function registerProjectDir($relPath, $absPath)
+    {
+        // As the Docker launcher does: existing folders (e.g. "repository") keep their own metadata.
+        if (is_null(getGSFileId_fromPath($relPath, 1))) {
+            $dirId = createGSDirBNS($this->project, $relPath, 1);
+            if (!$dirId) {
+                $this->logger->warning("Cannot register directory $relPath");
+            } else {
+                addMetadataToFile($dirId, array("expiration" => -1, "description" => "Uploaded personal data"));
+            }
+        }
+        if (!is_dir($absPath)) {
+            mkdir($absPath, 0775, true);
+        }
+    }
+
+
+    protected function enqueueInteractiveK8s($tool, $cpus, $memory)
+    {
+        $session = new K8sSession();
+        $ok = $session->create($tool, array(
+            "user_id" => $_SESSION['internalUserId'] ?? "",
+            "working_dir" => $this->executionDirectories->executionDir,
+            "project" => $this->project,
+            "execution" => $this->execution,
+            "volume_mounts" => $this->prepareK8sVolumes($tool),
+            "cpus" => $cpus,
+            "memory" => $memory,
+        ));
+        if (!$ok) {
+            $err = $session->getErr() ?: "Cannot create interactive session";
+            $this->logger->error("K8s interactive session failed: " . $err);
+            $_SESSION['errorData']['Error'][] = "Internal error. Cannot start interactive session.<br/>" . $err;
+            return 0;
+        }
+
+        $this->job_type = "interactive";
+        $this->launcher = Launcher::kubernetes_interactive;
+        $this->pid = $session->getPid();
+        // The session's own URL: a gateway path for web tools, a Guacamole link for desktops.
+        $this->access_path = $session->getAccessUrl();
+        $this->containerName = $this->pid;
+
+        $this->logger->info("K8s interactive session started tool={$this->toolId} pid={$this->pid} url={$this->access_path}");
+        return $this->pid;
     }
 
 
