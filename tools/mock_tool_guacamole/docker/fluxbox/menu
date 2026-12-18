@@ -1,0 +1,7 @@
+[begin] (openVRE mock tool)
+  [exec] (Terminal) {xterm}
+  [exec] (Workspace files) {pcmanfm ~/workspace}
+  [exec] (Public data) {pcmanfm ~/public}
+  [separator]
+  [reconfig] (Reload config)
+[end]

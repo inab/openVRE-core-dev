@@ -20,6 +20,11 @@ class Tooljob
     public Launcher $launcher;
     public $job_type;
     public $containerName;
+    public $interactive_backend;        // "guacamole" | "direct" (interactive tools only)
+    public $interactive_protocol;
+    public $interactive_port;
+    public $interactive_container_name;
+    public $interactive_container_url;
     public $isInternal;
 
     // Paths to files genereted during ToolJob execution
@@ -735,6 +740,10 @@ class Tooljob
                     break;
                 case Launcher::docker_SGE:
                     $cmd  = $this->setBashCommandDockerSge($tool);
+                    // Register interactive/Guacamole execution info here
+                    if ($this->interactive_backend === 'guacamole') {
+                        $this->registerInteractiveExecution($tool);
+                    }
                     $this->createSubmitFile($cmd);
 
                     break;
@@ -788,9 +797,70 @@ class Tooljob
     }
 
 
+    public const INTERACTIVE_MODES = ['http', 'guacamole'];
+
+    /**
+     * Per-tool interactive access settings (infrastructure.interactive_access).
+     * Accepts the raw tool document (array/BSONDocument) or an OpenVRE\Tool object.
+     * Tools without the block use the default HTTP proxy access.
+     */
+    protected function getInteractiveAccess($tool): array
+    {
+        if ($tool instanceof \OpenVRE\Tool) {
+            return $tool->getInfrastructure()->getInteractiveAccess();
+        }
+
+        $access = $tool['infrastructure']['interactive_access'] ?? [];
+        // BSONDocument / stdClass -> plain array
+        return is_object($access) ? (array) json_decode(json_encode($access), true) : (array) $access;
+    }
+
+    protected function getInteractiveAccessMode($tool): string
+    {
+        $mode = $this->getInteractiveAccess($tool)['mode'] ?? 'http';
+
+        if (!in_array($mode, self::INTERACTIVE_MODES, true)) {
+            $this->logger->error("Tool '$this->toolId' has unsupported interactive_access.mode '$mode'.");
+            throw new UnexpectedValueException("Tool '$this->toolId' has unsupported interactive_access.mode '$mode'.");
+        }
+
+        return $mode;
+    }
+
+    protected function usesGuacamole($tool): bool
+    {
+        return $this->getInteractiveAccessMode($tool) === 'guacamole';
+    }
+
+    protected function registerInteractiveExecution($tool)
+    {
+        $access = $this->getInteractiveAccess($tool);
+
+        LoggerFactory::getPersistentLogger()->info(
+            'Interactive execution prepared for tool {toolId}',
+            array(
+                'toolId' => $this->toolId,
+                'execution' => $this->execution,
+                'backend' => 'guacamole',
+                'containerName' => $this->containerName,
+                'protocol' => $access['protocol'],
+                'port' => (int) $access['port'],
+                'containerUrl' => 'vnc://' . $this->containerName . ':' . $access['port'],
+                'status' => 'guacamole_ready'
+            )
+        );
+    }
+
+
     protected function setBashCommandDockerSgeInteractive($tool, $customToolParameters)
     {
         $this->job_type = "interactive";
+        $this->interactive_backend = $this->usesGuacamole($tool) ? "guacamole" : "direct";
+
+        if ($this->interactive_backend === "guacamole") {
+            return $this->setBashCommandDockerSgeGuacamole($tool, $customToolParameters);
+        }
+
         $container_port = $tool['infrastructure']['container_port'];
         $hostPort = $this->getFreePort();
         if ($hostPort === null) {
@@ -841,6 +911,77 @@ class Tooljob
 			printf '%s | %s\n' "\$(date)" "Wait while container is running...";
 			docker wait $this->containerName > \$EXIT_CODE_FILE &
 			wait $!
+		EOF;
+
+        return $cmd . "\n" . $monitorContainer;
+    }
+
+
+    /**
+     * Interactive tool reached through Guacamole (VNC): no host port is published,
+     * guacd connects to the container inside the Docker network.
+     */
+    protected function setBashCommandDockerSgeGuacamole($tool, $customToolParameters)
+    {
+        $access     = $this->getInteractiveAccess($tool);
+        $accessPort = $access['port'] ?? null;
+        if (empty($accessPort)) {
+            $this->logger->error("Guacamole interactive tool '$this->toolId' is missing interactive_access.port.");
+            throw new UnexpectedValueException("Guacamole interactive tool is missing interactive_access.port.");
+        }
+
+        $networkName = $GLOBALS['NETWORK_NAME'];
+
+        $this->interactive_protocol       = $access['protocol'] ?? 'vnc';
+        $this->interactive_port           = (int) $accessPort;
+        $this->interactive_container_name = $this->containerName;
+        $this->interactive_container_url  = "vnc://{$this->containerName}:{$this->interactive_port}";
+
+        $cmd = <<<EOF
+			CONTAINER_ID=\$(docker run \
+			--rm \
+			--privileged \
+			-v /var/run/docker.sock:/var/run/docker.sock -d \
+			--name $this->containerName \
+			--net $networkName \
+			$customToolParameters \
+			-v {$this->jobDirectories->projectDirHost}:{$GLOBALS['shared']}public_tmp/ \
+			-v {$this->jobDirectories->userDirHost}:{$GLOBALS['shared']}userdata_tmp/{$_SESSION['internalUserId']} \
+			--hostname $this->containerName \
+			{$tool['infrastructure']['container_image']});
+		EOF;
+
+        // No HTTP endpoint to probe (VNC): report as soon as the container is running.
+        $monitorContainer = <<<EOF
+			EXIT_CODE_FILE="/tmp/exit_code_$this->containerName"
+
+			if ! docker inspect --format='{{.State.Running}}' "\$CONTAINER_ID" 2>/dev/null | grep -q true; then
+				printf '%s | %s\n' "\$(date)" "Container is not running.";
+				exit 1
+			fi
+
+			printf '%s | %s\n' "\$(date)" "ContainerID: \$CONTAINER_ID";
+			printf '%s | %s\n' "\$(date)" "ContainerName: $this->containerName";
+			printf '%s | %s\n' "\$(date)" "Protocol: $this->interactive_protocol";
+			printf '%s | %s\n' "\$(date)" "Port: $this->interactive_port";
+			printf '%s | %s\n' "\$(date)" "VNC endpoint: $this->interactive_container_url";
+			printf '%s | %s\n' "\$(date)" "Service UP";
+
+			cleanup() {
+				printf '%s | %s\n' "\$(date)" "Stop container...";
+				docker stop $this->containerName 2>/dev/null
+				wait \$!  2>/dev/null
+				exit_code=\$(cat \$EXIT_CODE_FILE)
+				rm -f \$EXIT_CODE_FILE
+				printf '%s | Container has stopped (exit code = %s) \n' "\$(date)" "\$exit_code";
+				exit 0
+			}
+
+			trap cleanup SIGTERM SIGUSR1 SIGUSR2
+
+			printf '%s | %s\n' "\$(date)" "Wait while container is running...";
+			docker wait $this->containerName > \$EXIT_CODE_FILE &
+			wait \$!
 		EOF;
 
         return $cmd . "\n" . $monitorContainer;
@@ -901,8 +1042,19 @@ class Tooljob
     }
 
 
-    protected function isToolRunning()
+    protected function isToolRunning($tool = null)
     {
+        if ($tool !== null && $this->usesGuacamole($tool)) {
+            // VNC is not HTTP: just check whether the container accepts TCP on its VNC port
+            $port = (int) ($this->getInteractiveAccess($tool)['port'] ?? 0);
+            $connection = $port > 0 ? @fsockopen($this->containerName, $port, $errno, $errstr, 3) : false;
+            if ($connection) {
+                fclose($connection);
+                return true;
+            }
+            return false;
+        }
+
         $ch = curl_init();
         $defaultInternalPort = 8787;
         curl_setopt_array($ch, [
@@ -926,6 +1078,14 @@ class Tooljob
     {
         $this->assertToolRegistered($tool);
         $this->containerName = $tool['infrastructure']['container_image'] . "_" . $this->project;
+        if (!empty($tool['infrastructure']['interactive']) && $this->usesGuacamole($tool)) {
+            // Guacamole sessions are personal: one container (and VNC display) per user,
+            // so project members never share a desktop. The name is also the container
+            // hostname and the DNS name guacd connects to, so keep it short (hostname
+            // max 64 chars) but stable per user + project, so the session can be reused.
+            $this->containerName = $tool['infrastructure']['container_image'] . "_"
+                . substr(sha1($this->project . "|" . $_SESSION['internalUserId']), 0, 12);
+        }
         $customToolParameters = "";
         if (isset($tool['infrastructure']['container_env'])) {
             $customToolParameters = $this->buildEnvParams($tool['infrastructure']['container_env'], ['$this->containerName' => $this->containerName]);
@@ -961,8 +1121,10 @@ class Tooljob
             if ($tool['infrastructure']['docker_type'] == "compose") {
                 $cmd = $this->setBashCommandDockerCompose($tool, $customToolParameters);
             } else {
-                if ($this->isToolRunning()) {
-                    $toolUrl = $GLOBALS['URL'] . "interactive-tool/" . $this->containerName . "/";
+                if ($this->isToolRunning($tool)) {
+                    $toolUrl = $this->usesGuacamole($tool)
+                        ? $GLOBALS['URL'] . "interactive-tool/guacamole/"
+                        : $GLOBALS['URL'] . "interactive-tool/" . $this->containerName . "/";
                     $_SESSION['errorData']['Error'][] = "There is already a running instance of this tool at: <a href='$toolUrl' target='_blank'>" . $toolUrl . "</a>";
                 }
 

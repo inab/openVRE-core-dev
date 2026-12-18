@@ -61,6 +61,7 @@ services:
         ipv4_address: 172.21.0.12
     restart: on-failure:2
 
+
   front_end:
     pull_policy: never
     container_name: front_end
@@ -93,6 +94,12 @@ services:
       BAO_ROLENAME: ${BAO_ROLENAME}
       BAO_SECRET_PATH: ${BAO_SECRET_PATH}
       LOG_LEVEL: ${LOG_LEVEL:-debug}
+      GUACAMOLE_DB: ${GUACAMOLE_DB}
+      GUACAMOLE_DB_HOST: ${GUACAMOLE_DB_HOST}
+      GUACAMOLE_DB_PORT: ${GUACAMOLE_DB_PORT}
+      GUACAMOLE_DB_USER: ${GUACAMOLE_DB_USER}
+      GUACAMOLE_DB_PASSWORD: ${GUACAMOLE_DB_PASSWORD}
+      GUACAMOLE_DB_ROOT_PASSWORD: ${GUACAMOLE_DB_ROOT_PASSWORD}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./front_end/openVRE/public/:/var/www/html/openVRE/public
@@ -109,9 +116,65 @@ services:
         ipv4_address: 172.21.0.14
     restart: on-failure:2
 
+  guacamole-db:
+       container_name: guacamole-db
+       hostname: guacamole-db
+       image: mariadb:11
+       environment:
+         MYSQL_ROOT_PASSWORD: ${GUACAMOLE_DB_ROOT_PASSWORD}
+         MYSQL_DATABASE: ${GUACAMOLE_DB}
+         MYSQL_USER: ${GUACAMOLE_DB_USER}
+         MYSQL_PASSWORD: ${GUACAMOLE_DB_PASSWORD}
+       volumes:
+         - guacamole_db_data:/var/lib/mysql
+         - ./guacamole/db:/docker-entrypoint-initdb.d:ro
+       networks:
+         net_vre:
+           ipv4_address: 172.21.0.29
+       restart: on-failure:2
+
+  guacd:
+    container_name: guacd
+    hostname: guacd
+    image: guacamole/guacd:1.6.0
+    networks:
+      net_vre:
+        ipv4_address: 172.21.0.20
+    restart: on-failure:2
+
+
+  guacamole:
+    container_name: guacamole
+    hostname: guacamole
+    image: guacamole/guacamole:1.6.0
+    depends_on:
+      - guacd
+      - guacamole-db
+    environment:
+      GUACD_HOSTNAME: guacd
+      GUACD_PORT: 4822
+      # OpenID (Keycloak) authenticates; settings in guacamole/configuration/guacamole.properties
+      OPENID_ENABLED: "true"
+      # MySQL/MariaDB extension stores the per-user connections created by openVRE
+      MYSQL_ENABLED: "true"
+      MYSQL_HOSTNAME: ${GUACAMOLE_DB_HOST}
+      MYSQL_PORT: ${GUACAMOLE_DB_PORT}
+      MYSQL_DATABASE: ${GUACAMOLE_DB}
+      MYSQL_USERNAME: ${GUACAMOLE_DB_USER}
+      MYSQL_PASSWORD: ${GUACAMOLE_DB_PASSWORD}
+      MYSQL_AUTO_CREATE_ACCOUNTS: "true"
+    volumes:
+     - ./guacamole/configuration:/etc/guacamole:rw
+
+    networks:
+      net_vre:
+        ipv4_address: 172.21.0.21
+
+    restart: on-failure:2
+
   sgecore:
     pull_policy: never
-    image: sgecore
+    #image: registry.gitlab.bsc.es/impact-cohorte/impd-openvre:sgecore
     build:
       context: ./sge
       args:
@@ -146,6 +209,8 @@ services:
 volumes:
   mongo_data:
     name: ${MONGO_VOLUME}
+  guacamole_db_data:
+    name: guacamole_db_data
 
 networks:
   net_vre:

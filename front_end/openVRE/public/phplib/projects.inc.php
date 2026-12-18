@@ -112,6 +112,19 @@ function setUserWorkSpace($projectDir, $userInternalId, $projectData, $sampleDat
 				mkdir("$dataDirP/repository", 0775);
 			}
 
+			
+			//creating repository directory
+			$repDirId  = createGSDirBNS($dataDir . "/userdata", 1);
+			getProjectLogger()->info("Creating userdata directory: $dataDir/userdata ($repDirId)");
+			addMetadataToFile($repDirId, array(
+				"expiration" => -1,
+				"description" => "Remote personal data"
+			));
+
+			if (!is_dir("$dataDirP/userdata")) {
+				mkdir("$dataDirP/userdata", 0775);
+			}
+
 			// injecting sample data
 			setUserWorkSpace_sampleData($projectDir, $sampleData, $dataDir);
 		}
@@ -1272,6 +1285,7 @@ function processRunningJobInfo($job, $jobProcess, $pid, $title, $descrip, &$file
 	if ($jobProcess['state'] == "RUNNING" && $job['job_type'] == "interactive") {
 		$fileDummy['pending'] = "ACTIVE SESSION";
 		$fileDummy['toolContainerName'] = $lastJobs[$pid]['containerName'];
+		$fileDummy['interactiveBackend'] = $job['interactive_backend'];
 	}
 
 	//list job in workspace
@@ -1307,7 +1321,11 @@ function processFinishedJobInfo($projectDir, $job, $pid, $title, &$filesPending)
 	// build output list merging: stageout_file + stageout_data + tool defintion data
 	$outs_files = build_outputs_list($tool, $job['stageout_data'], $job['executionDirectories']['executionStageoutFile']);
 	getProjectLogger()->debug("Finished building output from toolINFO + stageout_file + stageout_data: " . logJson($outs_files));
-	if (empty($outs_files)) {
+	if (empty($outs_files) && ($job['job_type'] ?? '') === "interactive") {
+		// interactive sessions (e.g. Guacamole desktops) work on the workspace directly
+		// and may declare no output files: ending the session is not an error
+		getProjectLogger()->info("Interactive job $pid finished. No output files declared.");
+	} elseif (empty($outs_files)) {
 		getProjectLogger()->warning("Failed to register $pid job outfiles. Output file list empty.");
 		LoggerFactory::getPersistentLogger()->warning("Failed to register {pid} job outfiles. Output file list empty.", array('pid' => $pid));
 		$job_in_err = 1;

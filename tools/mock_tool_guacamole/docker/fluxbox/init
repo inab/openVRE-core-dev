@@ -1,0 +1,5 @@
+session.menuFile: ~/.fluxbox/menu
+session.screen0.toolbar.visible: true
+session.screen0.toolbar.placement: BottomCenter
+session.screen0.workspaces: 1
+session.styleFile: /usr/share/fluxbox/styles/bloe

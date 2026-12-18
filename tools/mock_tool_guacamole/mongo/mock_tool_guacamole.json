@@ -1,0 +1,50 @@
+{
+  "_id": "mock_tool_guacamole",
+  "name": "Mock Guacamole tool",
+  "title": "Mock Guacamole tool",
+  "short_description": "Example interactive tool opened through Guacamole (VNC).",
+  "long_description": "Minimal VNC desktop used as a template for interactive tools reached through Guacamole. Set infrastructure.interactive_access to {mode: guacamole, protocol: vnc, port} to use Guacamole; each user gets a personal session.",
+  "url": "https://github.com/inab/",
+  "owner": {
+    "author": "Spanish National Institute of Bioiformatics (INB)",
+    "institution": "BSC",
+    "contact": "nicolas.diazroussel@bsc.es",
+    "url": "https://www.bsc.es/discover-bsc/organisation/scientific-structure/national-institute-bioinformatics-elixir-node-0"
+  },
+  "keywords": [
+    "guacamole",
+    "interactive"
+  ],
+  "infrastructure": {
+    "memory": 2,
+    "cpus": 1,
+    "interactive": true,
+    "executable": "",
+    "container_image": "mock_tool_guacamole",
+    "interactive_access": {
+      "mode": "guacamole",
+      "protocol": "vnc",
+      "port": 5901
+    },
+    "clouds": {
+      "local": {
+        "launcher": "docker_SGE",
+        "default_cloud": true
+      }
+    }
+  },
+  "input_files": [],
+  "input_files_public_dir": [],
+  "input_files_combinations": [],
+  "arguments": [],
+  "has_custom_viewer": false,
+  "output_files": [],
+  "external": true,
+  "status": 1,
+  "sites": [
+    {
+      "site_id": "local",
+      "status": 1
+    }
+  ]
+}
