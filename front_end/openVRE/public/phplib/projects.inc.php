@@ -1321,7 +1321,11 @@ function processFinishedJobInfo($projectDir, $job, $pid, $title, &$filesPending)
 	// build output list merging: stageout_file + stageout_data + tool defintion data
 	$outs_files = build_outputs_list($tool, $job['stageout_data'], $job['executionDirectories']['executionStageoutFile']);
 	getProjectLogger()->debug("Finished building output from toolINFO + stageout_file + stageout_data: " . logJson($outs_files));
-	if (empty($outs_files)) {
+	if (empty($outs_files) && ($job['job_type'] ?? '') === "interactive") {
+		// interactive sessions (e.g. Guacamole desktops) work on the workspace directly
+		// and may declare no output files: ending the session is not an error
+		getProjectLogger()->info("Interactive job $pid finished. No output files declared.");
+	} elseif (empty($outs_files)) {
 		getProjectLogger()->warning("Failed to register $pid job outfiles. Output file list empty.");
 		LoggerFactory::getPersistentLogger()->warning("Failed to register {pid} job outfiles. Output file list empty.", array('pid' => $pid));
 		$job_in_err = 1;
