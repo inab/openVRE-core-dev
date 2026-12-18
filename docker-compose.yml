@@ -149,11 +149,20 @@ services:
     image: guacamole/guacamole:1.6.0
     depends_on:
       - guacd
+      - guacamole-db
     environment:
       GUACD_HOSTNAME: guacd
       GUACD_PORT: 4822
-      OPENID_CLIENT_SECRET: "${GUACAMOLE_CLIENT_SECRET}"
+      # OpenID (Keycloak) authenticates; settings in guacamole/configuration/guacamole.properties
       OPENID_ENABLED: "true"
+      # MySQL/MariaDB extension stores the per-user connections created by openVRE
+      MYSQL_ENABLED: "true"
+      MYSQL_HOSTNAME: ${GUACAMOLE_DB_HOST}
+      MYSQL_PORT: ${GUACAMOLE_DB_PORT}
+      MYSQL_DATABASE: ${GUACAMOLE_DB}
+      MYSQL_USERNAME: ${GUACAMOLE_DB_USER}
+      MYSQL_PASSWORD: ${GUACAMOLE_DB_PASSWORD}
+      MYSQL_AUTO_CREATE_ACCOUNTS: "true"
     volumes:
      - ./guacamole/configuration:/etc/guacamole:rw
 
