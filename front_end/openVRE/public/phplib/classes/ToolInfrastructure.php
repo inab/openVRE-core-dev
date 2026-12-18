@@ -18,6 +18,10 @@ class ToolInfrastructure implements Persistable
     private int $memory;
     private int $port;
     private array $volumes = [];
+    // Per-tool interactive access, stored in Mongo as "interactive_access".
+    // Guacamole tools: ["mode" => "guacamole", "protocol" => "vnc", "port" => 5901].
+    // Missing or ["mode" => "http"]: the tool is proxied by Apache over HTTP.
+    private array $interactiveAccess = [];
     private Logger $logger;
 
     public function __construct(array $clouds, int $cpus, string $executable, string $image, bool $isInteractive, int $memory, int $port, array $volumes)
@@ -114,10 +118,28 @@ class ToolInfrastructure implements Persistable
         $this->volumes = $volumes;
     }
 
+    public function getInteractiveAccess(): array
+    {
+        return $this->interactiveAccess;
+    }
+
+    public function setInteractiveAccess(array $interactiveAccess): void
+    {
+        $this->interactiveAccess = $interactiveAccess;
+    }
+
+    public function usesGuacamole(): bool
+    {
+        return ($this->interactiveAccess['mode'] ?? 'http') === 'guacamole';
+    }
+
     public function bsonSerialize(): array
     {
         $data = get_object_vars($this);
-        unset($data['logger']);
+        unset($data['logger'], $data['interactiveAccess']);
+        if (!empty($this->interactiveAccess)) {
+            $data['interactive_access'] = $this->interactiveAccess;
+        }
         return $data;
     }
 
@@ -125,6 +147,9 @@ class ToolInfrastructure implements Persistable
     {
         // The constructor is not called when hydrating from MongoDB
         $this->logger = LoggerFactory::getLogger('Tool infrastructure');
-        $this->hydrateFromBson($data, ['logger']);
+        $this->hydrateFromBson($data, ['logger', 'interactiveAccess']);
+        if (isset($data['interactive_access'])) {
+            $this->interactiveAccess = self::bsonToArray($data['interactive_access']);
+        }
     }
 }

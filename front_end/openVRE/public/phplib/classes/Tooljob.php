@@ -797,9 +797,34 @@ class Tooljob
     }
 
 
+    public const INTERACTIVE_MODES = ['http', 'guacamole'];
+
+    /**
+     * Per-tool interactive access settings (infrastructure.interactive_access).
+     * Accepts the raw tool document (array/BSONDocument) or an OpenVRE\Tool object.
+     * Tools without the block use the default HTTP proxy access.
+     */
+    protected function getInteractiveAccess($tool): array
+    {
+        if ($tool instanceof \OpenVRE\Tool) {
+            return $tool->getInfrastructure()->getInteractiveAccess();
+        }
+
+        $access = $tool['infrastructure']['interactive_access'] ?? [];
+        // BSONDocument / stdClass -> plain array
+        return is_object($access) ? (array) json_decode(json_encode($access), true) : (array) $access;
+    }
+
     protected function getInteractiveAccessMode($tool): string
     {
-        return $tool['infrastructure']['interactive_access']['mode'] ?? 'http';
+        $mode = $this->getInteractiveAccess($tool)['mode'] ?? 'http';
+
+        if (!in_array($mode, self::INTERACTIVE_MODES, true)) {
+            $this->logger->error("Tool '$this->toolId' has unsupported interactive_access.mode '$mode'.");
+            throw new UnexpectedValueException("Tool '$this->toolId' has unsupported interactive_access.mode '$mode'.");
+        }
+
+        return $mode;
     }
 
     protected function usesGuacamole($tool): bool
@@ -809,7 +834,7 @@ class Tooljob
 
     protected function registerInteractiveExecution($tool)
     {
-        $access = $tool['infrastructure']['interactive_access'];
+        $access = $this->getInteractiveAccess($tool);
 
         LoggerFactory::getPersistentLogger()->info(
             'Interactive execution prepared for tool {toolId}',
@@ -898,7 +923,8 @@ class Tooljob
      */
     protected function setBashCommandDockerSgeGuacamole($tool, $customToolParameters)
     {
-        $accessPort = $tool['infrastructure']['interactive_access']['port'] ?? null;
+        $access     = $this->getInteractiveAccess($tool);
+        $accessPort = $access['port'] ?? null;
         if (empty($accessPort)) {
             $this->logger->error("Guacamole interactive tool '$this->toolId' is missing interactive_access.port.");
             throw new UnexpectedValueException("Guacamole interactive tool is missing interactive_access.port.");
@@ -906,7 +932,7 @@ class Tooljob
 
         $networkName = $GLOBALS['NETWORK_NAME'];
 
-        $this->interactive_protocol       = $tool['infrastructure']['interactive_access']['protocol'] ?? 'vnc';
+        $this->interactive_protocol       = $access['protocol'] ?? 'vnc';
         $this->interactive_port           = (int) $accessPort;
         $this->interactive_container_name = $this->containerName;
         $this->interactive_container_url  = "vnc://{$this->containerName}:{$this->interactive_port}";
@@ -1016,8 +1042,19 @@ class Tooljob
     }
 
 
-    protected function isToolRunning()
+    protected function isToolRunning($tool = null)
     {
+        if ($tool !== null && $this->usesGuacamole($tool)) {
+            // VNC is not HTTP: just check whether the container accepts TCP on its VNC port
+            $port = (int) ($this->getInteractiveAccess($tool)['port'] ?? 0);
+            $connection = $port > 0 ? @fsockopen($this->containerName, $port, $errno, $errstr, 3) : false;
+            if ($connection) {
+                fclose($connection);
+                return true;
+            }
+            return false;
+        }
+
         $ch = curl_init();
         $defaultInternalPort = 8787;
         curl_setopt_array($ch, [
@@ -1041,6 +1078,14 @@ class Tooljob
     {
         $this->assertToolRegistered($tool);
         $this->containerName = $tool['infrastructure']['container_image'] . "_" . $this->project;
+        if (!empty($tool['infrastructure']['interactive']) && $this->usesGuacamole($tool)) {
+            // Guacamole sessions are personal: one container (and VNC display) per user,
+            // so project members never share a desktop. The name is also the container
+            // hostname and the DNS name guacd connects to, so keep it short (hostname
+            // max 64 chars) but stable per user + project, so the session can be reused.
+            $this->containerName = $tool['infrastructure']['container_image'] . "_"
+                . substr(sha1($this->project . "|" . $_SESSION['internalUserId']), 0, 12);
+        }
         $customToolParameters = "";
         if (isset($tool['infrastructure']['container_env'])) {
             $customToolParameters = $this->buildEnvParams($tool['infrastructure']['container_env'], ['$this->containerName' => $this->containerName]);
@@ -1076,8 +1121,10 @@ class Tooljob
             if ($tool['infrastructure']['docker_type'] == "compose") {
                 $cmd = $this->setBashCommandDockerCompose($tool, $customToolParameters);
             } else {
-                if ($this->isToolRunning()) {
-                    $toolUrl = $GLOBALS['URL'] . "interactive-tool/" . $this->containerName . "/";
+                if ($this->isToolRunning($tool)) {
+                    $toolUrl = $this->usesGuacamole($tool)
+                        ? $GLOBALS['URL'] . "interactive-tool/guacamole/"
+                        : $GLOBALS['URL'] . "interactive-tool/" . $this->containerName . "/";
                     $_SESSION['errorData']['Error'][] = "There is already a running instance of this tool at: <a href='$toolUrl' target='_blank'>" . $toolUrl . "</a>";
                 }
 

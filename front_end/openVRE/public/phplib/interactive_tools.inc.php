@@ -102,8 +102,30 @@ function createGuacamoleConnectionForJob($toolId, $username, $containerName, $po
         if ($existing) {
             $connectionId = (int) $existing['connection_id'];
 
+            // Connections are personal (one per user, tool and project) and are kept
+            // between sessions so the user can come back to them. Never hand over a
+            // connection that another Guacamole user already has access to.
+            $stmt = $db->prepare("
+                SELECT COUNT(*) FROM guacamole_connection_permission
+                WHERE connection_id = ? AND entity_id <> ?
+            ");
+            $stmt->execute([$connectionId, $entityId]);
+            if ((int) $stmt->fetchColumn() > 0) {
+                throw new RuntimeException(
+                    "Guacamole connection $connectionId for '$containerName' belongs to another user."
+                );
+            }
+
+            // keep the stored VNC port in sync with the tool definition
+            $stmt = $db->prepare("
+                UPDATE guacamole_connection_parameter
+                SET parameter_value = ?
+                WHERE connection_id = ? AND parameter_name = 'port'
+            ");
+            $stmt->execute([(string) $port, $connectionId]);
+
             $logger->info(
-                "Existing connection found: connection_id=" . $connectionId
+                "Existing connection reused: connection_id=" . $connectionId
             );
         } else {
             /*
@@ -197,6 +219,16 @@ function tailFile(?string $file, int $lines = 50): string
 /**
  * @return array{ready: bool, reload: bool, title: string, message: string, url?: string, log?: string, logPath?: string}
  */
+/**
+ * Guacamole web client identifier for a connection stored by the MySQL extension:
+ * base64("<connection id>\0c\0mysql"), as the Guacamole JS client builds it with btoa().
+ */
+function guacamoleClientIdentifier(int $connectionId): string
+{
+    return base64_encode($connectionId . "\0c\0mysql");
+}
+
+
 function checkStatus($pid)
 {
     $jobs = getUserJobPid($_SESSION['userId'], $pid);
@@ -296,20 +328,6 @@ function checkStatus($pid)
                 ':' . $e->getLine()
             );
 
-            if (
-                $e instanceof RuntimeException &&
-                $e->getMessage() === 'GUACAMOLE_USER_NOT_PROVISIONED'
-            ) {
-                return $logInfo + [
-                    "ready"   => false,
-                    "reload"  => false,
-                    "login_required" => true,
-                    "title"   => "Guacamole login required",
-                    "message" => "Please sign in to Guacamole, then return here to retry your session.",
-                    "auth_url" => $GLOBALS['URL'] . "interactive-tool/guacamole/"
-                ];
-            }
-
             return $logInfo + [
                 "ready"   => false,
                 "reload"  => true,
@@ -318,10 +336,8 @@ function checkStatus($pid)
             ];
         }
 
-        // TODO (pre-merge behaviour kept): the per-connection client URL
-        // ("#/client/" + base64(id \0 c \0 mysql)) was only built for
-        // non-Guacamole tools; Guacamole tools land on the Guacamole home page.
-        $url = $GLOBALS['URL'] . "interactive-tool/guacamole/";
+        $url = $GLOBALS['URL'] . "interactive-tool/guacamole/#/client/"
+            . guacamoleClientIdentifier($guacamoleConnectionId);
     } else {
         $url = $GLOBALS['URL'] . "interactive-tool/" . $job['containerName'] . "/";
     }
