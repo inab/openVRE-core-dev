@@ -16,7 +16,7 @@ class VaultTokenProvider
 
     public function __construct(string $jwt, string $rolename, string $url)
     {
-		$this->jwt = $jwt;
+        $this->jwt = $jwt;
         $this->logger = LoggerFactory::getLogger("Vault token interface");
         $this->rolename = $rolename;
         $this->url = $url;
@@ -25,9 +25,13 @@ class VaultTokenProvider
 
     private function fetchVaultToken(): array
     {
-        $this->logger->info("Fetching new Vault token");
+        $this->logger->debug("Fetching new Vault token");
         $headers = array("Content-Type: application/json",);
         $url = $this->url . "/auth/jwt/login";
+
+        $this->logger->debug("Vault/OpenBao base URL: " . $this->url);
+        $this->logger->debug("Vault JWT login URL: " . $url);
+        $this->logger->debug("Vault JWT role: " . $this->rolename);
 
         $data = [
             'role' => $this->rolename,
@@ -39,6 +43,12 @@ class VaultTokenProvider
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        if (getenv('BAO_CERT_CAFILE') !== false) {
+            curl_setopt($ch, CURLOPT_CAINFO, getenv('BAO_CERT_CAFILE'));
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+            curl_setopt($ch, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_3);
+        }
 
         $response = curl_exec($ch);
         if ($response === false) {
@@ -55,7 +65,13 @@ class VaultTokenProvider
                 $this->logger->error($error);
             }
 
-            throw new UnexpectedValueException("Failed to fetch the Vault token.");
+            $keysTabUrl = $GLOBALS['BASEURL'] . 'user/usrProfile.php#tab_1_4';
+            $this->logger->error("Vault login failed; user must re-login at $keysTabUrl");
+
+            // create an HTML link so the UI can render a clickable "re-login" link
+            $link = htmlspecialchars($keysTabUrl, ENT_QUOTES, 'UTF-8');
+            $msg = "Failed to fetch the Vault token. Please <a href=\"$link\">re-login to your profile (Keys tab)</a>.";
+            throw new UnexpectedValueException($msg);
         }
 
 

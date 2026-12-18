@@ -76,10 +76,6 @@ switch (pathinfo($_SERVER['PHP_SELF'])['filename']) {
 		$currentSection = 'he';
 		$currentSubSection = 'h10';
 		break;
-	case 'visualizers':
-		$currentSection = 'he';
-		$currentSubSection = 'h11';
-		break;
 	case 'datasets':
 		$currentSection = 'dt';
 		$currentSubSection = 'rp';
@@ -112,11 +108,7 @@ switch (pathinfo($_SERVER['PHP_SELF'])['filename']) {
 	case 'help':
 		$currentSection = 'he';
 		$a = explode("/", dirname($_SERVER['PHP_SELF']));
-		if ($a[1] == "tools") {
-			$currentSubSection = 'h6';
-		} else {
-			$currentSubSection = 'h11';
-		}
+		$currentSubSection = 'h6';
 		$currentSubSubSection = $a[sizeof($a) - 2];
 		break;
 	case 'toolhelp':
@@ -170,13 +162,13 @@ switch (pathinfo($_SERVER['PHP_SELF'])['filename']) {
 		break;
 }
 
+$user = getUserById($_SESSION['userId']);
+
 // load all tools 
-$tools = getTools_List();
+$tools = getTools_List($user);
 sort($tools);
 
-// load all visualizers 
-$visualizers = getVisualizers_List();
-sort($visualizers);
+$datasets = [];
 
 ?>
 
@@ -224,38 +216,21 @@ sort($visualizers);
 								<span class="title">Upload Files</span>
 							</a>
 						</li>
-						<li class="nav-item <?php if ($currentSubSection == 'rp') { ?>active open<?php } ?>">
-							<a href="javascript:;" class="nav-link nav-toggle ">
-								<span class="title">Data Archives</span>
-								<span class="arrow"></span>
-							</a>
-
-							<ul class="sub-menu">
-								<li class="nav-item <?php if ($currentSubSubSection == 'bs') { ?>active open<?php } ?>">
-									<a href="getdata/datasets.php" class="nav-link">
-										<span class="title">External Datasets </span>
-									</a>
-								</li>
-								<li class="nav-item <?php if ($currentSubSubSection == 'ps') { ?>active open<?php } ?>">
-									<a href="getdata/objStorage.php" class="nav-link">
-										<span class="title">External Storage</span>
-									</a>
-								</li>
-							</ul> 
-						</li>
-			
-						<li class="nav-item <?php if ($currentSubSection == 'sd') { ?>active open<?php } ?>">
-							<a href="getdata/sampleDataList.php" class="nav-link ">
-								<span class="title">Import example dataset</span>
-							</a>
-						</li>
+						<?php if ($datasets): ?>
+							<li class="nav-item <?php if ($currentSubSection == 'rp') { ?>active open<?php } ?>">
+								<a href="javascript:;" class="nav-link nav-toggle ">
+									<span class="title">Data Archives</span>
+									<span class="arrow"></span>
+								</a>
+							</li>
+						<?php endif; ?>
 					</ul>
 				</li>
 
 				<li class="nav-item  <?php if ($currentSection == 'lt') { ?>active open<?php } ?>">
 					<a href="launch/" class="nav-link nav-toggle">
 						<i class="icon-rocket"></i>
-						<span class="title">Run Tool / Visualizer</span>
+						<span class="title">Run Tool</span>
 					</a>
 				</li>
 				<li class="nav-item  <?php if ($currentSection == 'he') { ?>active open<?php } ?>">
@@ -334,71 +309,9 @@ sort($visualizers);
 							</ul>
 
 						</li>
-						<!-- <li class="nav-item  <?php //if ($currentSubSection == 'h11') { 
-													?>active open<?php //} 
-																	?>">
-							<a href="help/visualizers.php" class="nav-link">
-								<span class="title">Visualizers</span>
-								<span class="arrow <?php //if ($currentSubSection == 'h11') { 
-													?>open<?php //} 
-															?>"></span>
-							</a>
-							<ul class="sub-menu">
-								<?php /*foreach ($visualizers as $t) {
-									$s = $GLOBALS['helpsCol']->find(array('tool' => $t["_id"]));
-									$sections = iterator_to_array($s);
-									$arrSect = array();
-									foreach ($sections as $sec) {
-										$arrSect[] = $sec['help'];
-									} */ ?>
-									<li class="nav-item <?php //if ($currentSubSubSection == $t["_id"]) { 
-														?>active open<?php //} 
-																		?>">
-										<a href="visualizers/<?php //echo $t["_id"]; 
-																?>/help/help.php" class="nav-link">
-											<span class="title"> <?php //echo $t["name"]; 
-																	?> </span>
-										</a>
-									</li>
-								<?php //} 
-								?>
-							</ul>
-						</li> -->
-						<!-- <?php //if (in_array($_SESSION['User']['Type'], $GLOBALS['NO_GUEST'])) { 
-								?>
-							<li class="nav-item  <?php //if ($currentSubSection == 'h7') { 
-													?>active open<?php //} 
-																	?>">
-								<a href="help/hdesk.php" class="nav-link ">
-									<span class="title">Helpdesk</span>
-								</a>
-							</li>
-						<?php //} 
-						?> -->
-						<!-- <li class="nav-item  <?php //if ($currentSubSection == 'h8') { 
-													?>active open<?php //} 
-																	?>">
-							<a href="help/related.php" class="nav-link ">
-								<span class="title">Related Links</span>
-							</a>
-						</li>
-						<li class="nav-item  <?php //if ($currentSubSection == 'h9') { 
-												?>active open<?php //} 
-																?>">
-							<a href="help/refs.php" class="nav-link ">
-								<span class="title">References</span>
-							</a>
-						</li>
-						<li class="nav-item  <?php //if ($currentSubSection == 'h10') { 
-												?>active open<?php //} 
-																?>">
-							<a href="help/ackn.php" class="nav-link ">
-								<span class="title">Acknowledgments</span>
-							</a>
-						</li> -->
 					</ul>
 				</li>
-				<?php if (in_array($_SESSION['User']['Type'], $GLOBALS['NO_GUEST'])) { ?>
+				<?php if (in_array($_SESSION['userType'], $GLOBALS['NO_GUEST'])) { ?>
 					<li>
 					<li class="nav-item <?php if ($currentSection == 'hd') { ?>active open<?php } ?>">
 						<a href="helpdesk/" class="nav-link nav-toggle">
@@ -407,7 +320,7 @@ sort($visualizers);
 						</a>
 					</li>
 				<?php } ?>
-				<?php if (in_array($_SESSION['User']['Type'], $GLOBALS['ADMIN']) || in_array($_SESSION['User']['Type'], $GLOBALS['TOOLDEV'])) { ?>
+				<?php if (in_array($_SESSION['userType'], $GLOBALS['ADMIN']) || in_array($_SESSION['userType'], $GLOBALS['TOOLDEV'])) { ?>
 					<li class="nav-item  <?php if ($currentSection == 'ad') { ?>active open<?php } ?>">
 						<a href="javascript:;" class="nav-link nav-toggle">
 							<i class="icon-settings"></i>
@@ -416,14 +329,14 @@ sort($visualizers);
 							<span class="arrow <?php if ($currentSection == 'ad') { ?>open<?php } ?>"></span>
 						</a>
 						<ul class="sub-menu">
-							<?php if (!in_array($_SESSION['User']['Type'], $GLOBALS['TOOLDEV'])) { ?>
+							<?php if (!in_array($_SESSION['userType'], $GLOBALS['TOOLDEV'])) { ?>
 								<li class="nav-item  <?php if ($currentSubSection == 'ds') { ?>active open<?php } ?>">
 									<a href="admin/dashboard.php" class="nav-link ">
 										<span class="title">Dashboard</span>
 									</a>
 								</li>
 							<?php } ?>
-							<?php if (!in_array($_SESSION['User']['Type'], $GLOBALS['TOOLDEV'])) { ?>
+							<?php if (!in_array($_SESSION['userType'], $GLOBALS['TOOLDEV'])) { ?>
 								<li class="nav-item  <?php if ($currentSubSection == 'au') { ?>active open<?php } ?>">
 									<a href="admin/adminUsers.php" class="nav-link ">
 										<span class="title">Users Administration</span>
@@ -452,8 +365,8 @@ sort($visualizers);
 					</li>
 				<?php } ?>
 
-				<li class="nav-item active open beta-long" style="color:#b4bcc8;margin-left:18px;margin-top:10px;font-size:12px;">This is the 1.1 version of <?php echo $GLOBALS['AppPrefix']; ?> VRE</li>
-				<li class="nav-item active open beta-short" style="color:#b4bcc8;margin-left:8px;margin-top:10px;font-size:12px;display:none;">v1.1</li>
+				<li class="nav-item active open beta-long" style="color:#b4bcc8;margin-left:18px;margin-top:10px;font-size:12px;">This is the <?php echo $GLOBALS['AppVersion']; ?> version of <?php echo $GLOBALS['AppPrefix']; ?> VRE</li>
+				<li class="nav-item active open beta-short" style="color:#b4bcc8;margin-left:8px;margin-top:10px;font-size:12px;display:none;"><?php echo $GLOBALS['AppVersion']; ?></li>
 
 			</ul>
 			<!-- END SIDEBAR MENU -->

@@ -169,17 +169,40 @@ function createGuacamoleConnectionForJob($toolId, $username, $containerName, $po
     }
 }
 
+// Ask the queue for the current state; fall back to the state stored in Mongo
+function getInteractiveJobState(array $job, $pid): string
+{
+    try {
+        $jobProcess = getRunningJobInfo($pid, $job['launcher'] ?? null);
+    } catch (Exception $e) {
+        getProjectLogger()->warning("checkStatus: cannot query job $pid: " . $e->getMessage());
+        return $job['state'] ?? "";
+    }
+
+    return empty($jobProcess) ? "FINISHED" : ($jobProcess['state'] ?? "");
+}
+
+
+function tailFile(?string $file, int $lines = 50): string
+{
+    if (!$file || !is_file($file)) {
+        return "";
+    }
+    $content = file($file, FILE_IGNORE_NEW_LINES) ?: [];
+
+    return implode("\n", array_slice($content, -$lines));
+}
+
+
+/**
+ * @return array{ready: bool, reload: bool, title: string, message: string, url?: string, log?: string, logPath?: string}
+ */
 function checkStatus($pid)
 {
+    $jobs = getUserJobPid($_SESSION['userId'], $pid);
+    $job  = $jobs[$pid] ?? null;
 
-    $logger = getInteractiveLogger();
-    $logger->error("CHECKSTATUS REACHED - PID: " . $pid);
-    $interactiveToolprefix = "/interactive-tool/";
-
-    $login = $_SESSION['User']['_id'];
-    $jobs  = getUserJobPid($login, $pid);
-
-    if (!isset($jobs[$pid])) {
+    if (!$job) {
         return [
             "ready"   => false,
             "reload"  => false,
@@ -187,14 +210,19 @@ function checkStatus($pid)
             "message" => "The requested interactive session could not be found."
         ];
     }
-    $job = $jobs[$pid];
 
-    /*----------------------------------------------------
-     * Job state
-     *---------------------------------------------------*/
+    // the launcher script prints "Service UP" to the queue stdout
+    $stdoutFile = getJobStdoutFile($job);
+    $stdout     = ($stdoutFile && is_file($stdoutFile)) ? file_get_contents($stdoutFile) : "";
+    $logInfo    = [
+        "log"     => tailFile($stdoutFile),
+        "logPath" => $stdoutFile ? fromAbsPath_toPath($stdoutFile) : ""
+    ];
 
-    if ($job['state'] == "PENDING") {
-        return [
+    $state = getInteractiveJobState($job, $pid);
+
+    if ($state == "PENDING" || $state == "HOLD") {
+        return $logInfo + [
             "ready"   => false,
             "reload"  => true,
             "title"   => "Waiting for scheduler",
@@ -202,8 +230,8 @@ function checkStatus($pid)
         ];
     }
 
-    if ($job['state'] != "RUNNING") {
-        return [
+    if ($state != "RUNNING" && $state != "TRANSFERING") {
+        return $logInfo + [
             "ready"   => false,
             "reload"  => false,
             "title"   => "Session finished",
@@ -211,12 +239,8 @@ function checkStatus($pid)
         ];
     }
 
-    /*----------------------------------------------------
-     * Wait until stdout exists
-     *---------------------------------------------------*/
-
-    if (!is_file($job['stdout_file'])) {
-        return [
+    if ($stdout === "") {
+        return $logInfo + [
             "ready"   => false,
             "reload"  => true,
             "title"   => "Starting container",
@@ -224,35 +248,17 @@ function checkStatus($pid)
         ];
     }
 
-    $stdout = file_get_contents($job['stdout_file']);
-
-    /*----------------------------------------------------
-     * Save metadata in the session (KEEP THIS)
-     *---------------------------------------------------*/
-
-    /*
-    if (preg_match('/ExposedPort: (\d+)/', $stdout, $matches)) {
-        $_SESSION['User']['lastjobs'][$pid]['interactive_tool']['port'] = $matches[1];
+    if (strpos($stdout, "Service TIMEOUT") !== false) {
+        return $logInfo + [
+            "ready"   => false,
+            "reload"  => false,
+            "title"   => "Session failed to start",
+            "message" => "The application did not become available in time. Check the launcher logs below."
+        ];
     }
 
-    if (preg_match('/ContainerID: (\w+)/', $stdout, $matches)) {
-        $_SESSION['User']['lastjobs'][$pid]['interactive_tool']['container_id'] = $matches[1];
-    }
-
-    if (preg_match('/ContainerName: (\S+)/', $stdout, $matches)) {
-        $_SESSION['User']['lastjobs'][$pid]['interactive_tool']['containerName'] = $matches[1];
-    }
-    */
-
-    /*----------------------------------------------------
-     * Has the service started?
-     *---------------------------------------------------*/   
-
-    $isServiceUp = (strpos($stdout, "Service UP") !== false);
-
-    if (!$isServiceUp) {
-
-        return [
+    if (strpos($stdout, "Service UP") === false) {
+        return $logInfo + [
             "ready"   => false,
             "reload"  => true,
             "title"   => "Preparing interactive session",
@@ -264,13 +270,12 @@ function checkStatus($pid)
 
     if (($job['interactive_backend'] ?? '') === 'guacamole') {
 
-        $username = (string) $_SESSION['User']['_id'];
+        $username = (string) $_SESSION['userId'];
         $containerName = (string) $job['containerName'];
         $port = (int) ($job['interactive_port'] ?? 5900);
         $toolId = (string) $job['toolId'];
 
         try {
-
             $guacamoleConnectionId =
                 createGuacamoleConnectionForJob(
                     $toolId,
@@ -278,10 +283,8 @@ function checkStatus($pid)
                     $containerName,
                     $port
                 );
-
         } catch (Throwable $e) {
-
-             error_log(
+            getInteractiveLogger()->error(
                 '[Guacamole connection creation failed] ' .
                 'toolId=' . $toolId .
                 ', username=' . $username .
@@ -290,64 +293,45 @@ function checkStatus($pid)
                 ', exception=' . get_class($e) .
                 ', message=' . $e->getMessage() .
                 ', file=' . $e->getFile() .
-                ':' . $e->getLine() .
-                "\n" . $e->getTraceAsString()
+                ':' . $e->getLine()
             );
 
-            // not another polling attempt.
             if (
                 $e instanceof RuntimeException &&
                 $e->getMessage() === 'GUACAMOLE_USER_NOT_PROVISIONED'
             ) {
-                return [
-                        "ready"   => false,
-                        "reload"  => false,
-                        "login_required" => true,
-                        "title"   => "Guacamole login required",
-                        "message" => "Please sign in to Guacamole, then return here to retry your session.",
-                        "auth_url" => $GLOBALS['SERVER']
-                            . $interactiveToolprefix
-                            . "guacamole/"
-                    ];
+                return $logInfo + [
+                    "ready"   => false,
+                    "reload"  => false,
+                    "login_required" => true,
+                    "title"   => "Guacamole login required",
+                    "message" => "Please sign in to Guacamole, then return here to retry your session.",
+                    "auth_url" => $GLOBALS['URL'] . "interactive-tool/guacamole/"
+                ];
             }
 
-            return [
+            return $logInfo + [
                 "ready"   => false,
                 "reload"  => true,
                 "title"   => "Preparing Guacamole session",
                 "message" => "The VNC service is ready, but the Guacamole connection is still being prepared."
             ];
         }
-    }
 
-    if (($job['interactive_backend'] ?? '') === 'guacamole') {
-
-        $url = $GLOBALS['SERVER']
-            . $interactiveToolprefix
-            . "guacamole/";
+        // TODO (pre-merge behaviour kept): the per-connection client URL
+        // ("#/client/" + base64(id \0 c \0 mysql)) was only built for
+        // non-Guacamole tools; Guacamole tools land on the Guacamole home page.
+        $url = $GLOBALS['URL'] . "interactive-tool/guacamole/";
     } else {
-        $identifier = rtrim(
-            strtr(
-                base64_encode(
-                    $guacamoleConnectionId . "\0c\0mysql"
-                ),
-                '+/',
-                '-_'    
-            ),
-            '='
-        );
-
-        $url = $GLOBALS['SERVER']
-        . '/interactive-tool/guacamole/#/client/'
-        . $identifier;
+        $url = $GLOBALS['URL'] . "interactive-tool/" . $job['containerName'] . "/";
     }
-    return [
+
+    return $logInfo + [
         "ready"   => true,
         "reload"  => false,
         "title"   => "Interactive session ready",
-        "message" => "Your session is ready.", 
+        "message" => "Your session is ready.",
         "guacamole_connection_id" => $guacamoleConnectionId,
-        "url"     => $url,
-        "job"     => $job
+        "url"     => $url
     ];
 }

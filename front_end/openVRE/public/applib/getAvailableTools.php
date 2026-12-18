@@ -9,6 +9,8 @@ if(!$_REQUEST){
 	echo "Network error, please reload the Workspace";
 }
 
+$user = getUserById($_SESSION['userId']);
+
 // getting data types of all the selected files
 $fdt = getFiles_DataTypes($_REQUEST["fn"]);
 
@@ -19,7 +21,7 @@ $dt = getTools_DataTypes();
 $toolsList = getTools_ByDT($dt, $fdt);
 
 // getting id / name pairs for all tools
-$tools = getTools_ListByID($toolsList, 1);
+$tools = getTools_ListByID($user, $toolsList);
 
 sort($tools);
 
@@ -29,10 +31,8 @@ foreach($tools as $t) {
 
 	echo '<li>';
 	echo '<a href="javascript:runTool(\''.$t['_id'].'\');" class="'.$t['_id'].'">';
-	if (is_file('../tools/front/'.$t['_id'].'/assets/ws/icon.php'))
-		include '../tools/front/'.$t['_id'].'/assets/ws/icon.php';
-	else
-		include '../tools/front/tool_skeleton/assets/ws/icon.php';
+	if (is_file('../tools/'.$t['_id'].'/front/assets/ws/icon.php'))
+		include '../tools/'.$t['_id'].'/front/assets/ws/icon.php';
 	echo ' '.$t['name'];
 	echo '</a>';
 	echo '</li>';

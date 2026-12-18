@@ -40,7 +40,7 @@ class RemoteSSH
         chmod($tempKeyFile, 0600);
         $commands = [];
         foreach ($dataLocations as &$file) {
-            $this->logger->debug("prepareSync - location: " . json_encode($file));
+            $this->logger->debug("prepareSync - location: " . logJson($file));
             $server = $file['site_details']['server'];
             $destinationPath = $this->constructingDestination_MN($file['site_details']['root_path'], $username, $userProjPath);
             $file['remote_path'] = $destinationPath;
@@ -201,6 +201,8 @@ class RemoteSSH
             $sifStatus = preg_match('/(SIFExists|SIFMissing)/', $sifStatus, $matches) ? $matches[1] : "Unknown";
             if ($sifStatus !== "SIFExists") {
                 $this->logger->error("Required Singularity image is missing: $singularityImage");
+                if (session_status() === PHP_SESSION_NONE) { session_start(); }
+                $_SESSION['errorData']['Error'][] = "Required Singularity image is missing: $singularityImage";
                 throw new UnexpectedValueException("Required Singularity image is missing: $singularityImage");
             }
         }
